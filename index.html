@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700&display=swap">
 <style>
 :root{
-  --brand:#0C419A; --h1:#0C419A; --inbg:#fff; --segon:#fff; --nav:#fff; --toast:#14213D; --danger:#B42318; --danger-line:#F1B8B3;
+  --brand:#0C419A; --h1:#0C419A; --inbg:#fff; --segon:#fff; --nav:#fff; --toast:#14213D; --btndark:#14213D; --danger:#B42318; --danger-line:#F1B8B3;
   --blue:#0C419A; --blue-dark:#082C6B; --cyan:#00A3E0;
   --bg:#F2F5F9; --card:#fff; --line:#E1E6EE; --field:#DCE1EA; --seg:#EEF1F6;
   --ink:#14213D; --muted:#5B6475; --soft:#3B4458;
@@ -26,7 +26,7 @@
   --font:'Source Sans 3',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
 }
 :root[data-theme=dark]{
-  --brand:#2357C4; --h1:#8DB8FF; --blue:#7FB0FF; --blue-dark:#A9C9FF; --inbg:#111B2E; --segon:#33415E; --nav:#121B2E; --toast:#33415E;
+  --brand:#2357C4; --h1:#8DB8FF; --blue:#7FB0FF; --blue-dark:#A9C9FF; --inbg:#111B2E; --segon:#33415E; --nav:#121B2E; --toast:#33415E; --btndark:#33415E;
   --bg:#0E1626; --card:#18233A; --line:#2A3756; --field:#33415E; --seg:#22304B;
   --ink:#E6ECF5; --muted:#A3AEC4; --soft:#C7D0E0; --tint:#1C2E52; --tint2:#16243F;
   --ok-bg:#123524; --ok:#8CE6B3; --ok-line:#2FA36B; --warn-bg:#3A2A12; --warn-line:#7A5A26; --warn:#F7CD93;
@@ -93,10 +93,10 @@ h2{margin:0;font-size:15px;font-weight:600}
 .btn{height:48px;border-radius:999px;border:0;background:var(--brand);color:#fff;font-size:15px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 18px;width:100%}
 .btn.big{height:52px}
 .btn.ghost{background:var(--card);color:var(--blue);border:1px solid var(--blue)}
-.btn.dark{background:var(--ink)}
+.btn.dark{background:var(--btndark)}
 .btn.dashed{height:44px;background:var(--tint2);color:var(--blue);border:1px dashed var(--blue)}
 .btn.danger{background:var(--card);color:var(--danger);border:1px solid var(--danger-line)}
-.link{border:0;background:none;color:var(--blue);font-size:14px;font-weight:600;cursor:pointer;min-height:44px;padding:0}
+.link{border:0;background:none;color:var(--blue);font-size:14px;font-weight:600;cursor:pointer;min-height:44px;padding:0;display:inline-flex;align-items:center}
 /* List items */
 .item{background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:12px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;color:var(--ink);cursor:pointer;font-size:14px}
 .item .t{margin:0;font-weight:600}.item .d{margin:2px 0 0;font-size:12px;color:var(--muted)}
