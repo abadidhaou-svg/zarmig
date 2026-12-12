@@ -163,12 +163,14 @@ function viewInstaller() {
     ? ['Ouvre le lien dans <strong>Safari</strong> (pas WhatsApp ni Chrome).', 'Appuie sur le bouton <strong>Partager</strong> en bas.', 'Choisis <strong>« Sur l\'écran d\'accueil »</strong>.', 'Appuie sur <strong>Ajouter</strong> en haut à droite.', 'Ouvre ensuite <strong>Zarmig depuis l\'icône</strong>.']
     : ['Ouvre le lien dans <strong>Chrome</strong>.', 'Appuie sur le menu <strong>⋮</strong> en haut à droite.', 'Choisis <strong>« Installer l\'application »</strong>.', 'Appuie sur <strong>Installer</strong>.', 'Ouvre ensuite <strong>Zarmig depuis l\'icône</strong>.'];
   return `
-  ${head('Installer Zarmig', { back: '#/mois', sub: '1 minute, puis l\'appli s\'ouvre en plein écran et marche sans réseau.' })}
+  ${head('Installer Zarmig', { back: isInstalled() ? '#/reglages' : '#/pointage', sub: '1 minute, puis l\'appli s\'ouvre en plein écran et marche sans réseau.' })}
   ${seg('tutoOS', [['ios', 'iPhone'], ['android', 'Android']], tutoOS)}
   <section class="card" style="align-items:center"><img src="${ios ? 'tuto-iphone.gif' : 'tuto-android.gif'}" alt="Tutoriel animé d'installation ${ios ? 'iPhone' : 'Android'}" style="width:100%;max-width:360px;border-radius:10px"></section>
-  <section class="card" style="gap:8px">${steps.map((t, i) => `<div class="rowline" style="justify-content:flex-start;font-size:14px;gap:10px"><span style="flex:none;width:26px;height:26px;border-radius:50%;background:var(--blue);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px">${i + 1}</span><span>${t}</span></div>`).join('')}</section>
+  <section class="card" style="gap:8px">${steps.map((t, i) => `<div class="rowline" style="justify-content:flex-start;font-size:14px;gap:10px"><span style="flex:none;width:26px;height:26px;border-radius:50%;background:var(--brand);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px">${i + 1}</span><span>${t}</span></div>`).join('')}</section>
   <div class="note warn">${ios ? 'Le lien est dans WhatsApp ou SMS ? Appuie longuement dessus puis <strong>« Ouvrir dans Safari »</strong>.' : 'Le lien est dans WhatsApp ou SMS ? Appuie sur <strong>⋮</strong> puis <strong>« Ouvrir dans Chrome »</strong>.'}</div>`;
 }
+
+const installBanner = () => !isInstalled() && !installHidden ? `<div class="navcard primary" style="gap:10px"><a href="#/installer" style="color:#fff;flex:1;display:flex;justify-content:space-between;align-items:center;min-height:44px"><span>Installer Zarmig sur ton téléphone</span><span>›</span></a><button class="x" data-act="hideInstall" aria-label="Masquer" style="background:transparent;border-color:rgba(255,255,255,.5);color:#fff">×</button></div>` : '';
 
 /* ===================== Écran : Mon mois ===================== */
 let curMonth = todayISO().slice(0, 7);
@@ -185,7 +187,6 @@ function viewMois() {
   const needBackup = S.settings.rappel && S.days.length && (!lb || lb.getMonth() !== now.getMonth() || lb.getFullYear() !== now.getFullYear()) && (now.getDate() >= 25 || !lb);
   return `
   ${head(`${cap(MOIS[m - 1])} ${y}`, { over: 'Zarmig', logo: true, right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prev" aria-label="Mois précédent">‹</button><button class="sq" data-act="next" aria-label="Mois suivant">›</button></div>` })}
-  ${!isInstalled() && !installHidden ? `<div class="navcard primary" style="gap:10px"><a href="#/installer" style="color:#fff;flex:1;display:flex;justify-content:space-between;align-items:center;min-height:44px"><span>Installer Zarmig sur ton téléphone</span><span>›</span></a><button class="x" data-act="hideInstall" aria-label="Masquer" style="background:transparent;border-color:rgba(255,255,255,.5);color:#fff">×</button></div>` : ''}
   <section class="hero">
     <div><p style="font-size:13px;opacity:.9">Estimation à percevoir</p><p class="big">${eur(t.total)}</p></div>
     <div class="grid2">
@@ -197,14 +198,31 @@ function viewMois() {
   </section>
   ${needBackup ? `<div class="note warn"><strong>Pense à sauvegarder.</strong> <a href="#/reglages">Sauvegarder maintenant ›</a></div>` : ''}
   ${alerts.length ? `<div class="note warn"><strong>Rien oublié ?</strong> ${alerts.map(esc).join(' ')} Vérifie avant ta demande Alienorh.</div>` : ''}
-  <div class="head"><h2 style="font-size:16px">Journées (${days.length})</h2><a href="#/ajouter" class="link">+ Ajouter</a></div>
+  <div class="head"><h2 style="font-size:16px">Journées (${days.length})</h2><div style="display:flex;gap:16px"><a href="#/historique" class="link">Historique</a><a href="#/pointage" class="link">+ Pointer</a></div></div>
   <div class="list">
     ${days.length ? days.map(d => { const c = calcDay(d);
       const det = [d.mode === 'voiture' ? kmTxt(c.km) : 'transports', c.repas ? `${c.repas} repas` : (d.repasFourni ? 'repas fourni' : 'sans repas'), c.dec ? 'découcher' : ''].filter(Boolean).join(' · ');
       return `<button class="item" data-edit="${d.id}"><div style="min-width:0"><p class="t">${esc(dateCourt(d.date))} · ${esc(lieu(d))}</p><p class="d">${esc(det)}</p></div><p class="v">${eur(c.total)}</p></button>`; }).join('')
-      : `<p class="empty">Aucune journée ce mois-ci.</p>`}
+      : `<p class="empty">Aucune journée ce mois-ci. Pense à pointer tes déplacements, c'est l'affaire de 10 secondes.</p>`}
   </div>
   ${days.length ? `<div class="grid2"><button class="btn ghost" data-act="excel">Tableau Excel</button><button class="btn dark" data-act="pdf">PDF justificatifs</button></div>` : ''}`;
+}
+
+/* ===================== Écran : Historique ===================== */
+let curYear = new Date().getFullYear();
+function viewHistorique() {
+  const months = [];
+  for (let m = 12; m >= 1; m--) { const ym = `${curYear}-${pad(m)}`; const days = monthDays(ym); if (days.length) months.push([ym, m, days, sumDays(days)]); }
+  const all = S.days.filter(d => d.date.startsWith(curYear + '-')); const t = sumDays(all);
+  return `
+  ${head(`Historique ${curYear}`, { over: 'Mon mois', right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prevY" aria-label="Année précédente">‹</button><button class="sq" data-act="nextY" aria-label="Année suivante">›</button></div>` })}
+  <section class="hero">
+    <div><p style="font-size:13px;opacity:.9">Total de l'année (estimation)</p><p class="big">${eur(t.total)}</p></div>
+    <div class="grid2"><div class="tile"><p>Kilomètres</p><p>${kmTxt(t.km)}</p></div><div class="tile"><p>Journées</p><p>${all.length}</p></div></div>
+  </section>
+  <div class="list">${months.length ? months.map(([ym, m, days, s]) => `<button class="item" data-month="${ym}"><div><p class="t">${cap(MOIS[m - 1])} ${curYear}</p><p class="d">${days.length} jour${days.length > 1 ? 's' : ''} · ${kmTxt(s.km)} · ${s.repas} repas</p></div><p class="v">${eur(s.total)} ›</p></button>`).join('')
+    : `<p class="empty">Rien de pointé en ${curYear} pour l'instant.</p>`}</div>
+  <p class="sub" style="margin:0">Touche un mois pour voir ses journées, le tableau Excel et le PDF.</p>`;
 }
 
 /* ===================== Écran : Ajouter / modifier ===================== */
@@ -223,10 +241,13 @@ function viewSaisie() {
     d.siteId === 'autre' ? `${field('Distance aller (km)', `<input inputmode="decimal" data-k="kmLibre" value="${esc(d.kmLibre)}" placeholder="ex. 12">`)}
       <div class="result info"><span>Retenu : ${kmTxt(num(d.kmLibre))} × 2</span><strong>${kmTxt(c.km)} · ${eur(c.kmEur)}</strong></div>` :
     `<div class="rowline"><span class="muted">Créteil B2 → site</span><span>${kmTxt(s.kmB2)}</span></div>
-     ${S.settings.habite94 ? `<div class="rowline"><span class="muted">Domicile → site</span>${s.kmDom != null && s.kmDom !== '' ? `<span>${kmTxt(num(s.kmDom))}</span>` : `<a href="#/site/${s.id}" class="link" style="min-height:0">À renseigner ›</a>`}</div>` : ''}
+     ${S.settings.habite94 ? `<div class="rowline"><span class="muted">Domicile → site</span>${s.kmDom != null && s.kmDom !== '' ? `<span>${kmTxt(num(s.kmDom))}</span>` : `<a href="#/site/${s.id}" class="link" style="min-height:0">À renseigner ›</a>`}</div>
+     ${S.settings.adresse.trim() ? `<a class="link" href="${esc(mapsLinks(s).vm)}" target="_blank" rel="noopener" style="min-height:32px;display:flex;align-items:center">Vérifier sur ViaMichelin ›</a><p class="srcnote">Domicile : ${esc(S.settings.adresse)}</p>` : ''}` : ''}
      <div class="result info"><span>Retenu : ${kmTxt(kmAller(d))} × 2</span><strong>${kmTxt(c.km)} · ${eur(c.kmEur)}</strong></div>`;
   return `
-  ${head(d._new ? 'Nouvelle journée' : 'Modifier la journée', { back: '#/mois' })}
+  ${d._new ? head('Pointage', { over: 'Zarmig', logo: true }) : head('Modifier la journée', { back: '#/mois' })}
+  ${d._new ? installBanner() : ''}
+  ${S.settings.habite94 && !S.settings.adresse.trim() ? `<a class="note warn" href="#/reglages" style="display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px"><span><strong>Renseigne ton domicile</strong> pour des km au plus juste.</span><span>›</span></a>` : ''}
   <section class="card">
     <div class="grid2">
       ${field('Date', `<input type="date" data-k="date" value="${esc(d.date)}">`)}
@@ -321,22 +342,26 @@ document.addEventListener('input', e => {
 });
 function viewDroits() {
   const b = S.settings.baremes;
+  const U26 = ['https://jurilettres.ucanss.fr/lettresCirculaires/LC008-26/LC008-26.pdf', 'montants 2026 UCANSS'];
+  const P15 = ['https://jurilettres.ucanss.fr/textes_conventionnels/PA_23_juillet_2015_frais_de_deplacement/PA_23_juillet_2015_frais_de_deplacement.pdf', 'protocole UCANSS'];
+  const CAISSE = 'Source : formulaire et liste des distances de ta caisse';
   const items = [
-    ['voiture essence kilometre km distance domicile b2 cv taux', 'Kilomètres · taux Créteil B2', `${eur(b.b2[0]).replace(' €', '')} / ${eur(b.b2[1])}`, 'Distance retenue : la plus courte entre Créteil B2 → site et domicile → site, × 2 (aller-retour).\nHors Val-de-Marne : toujours depuis B2.\nTaux : 5 CV et moins / 6 CV et plus.'],
-    ['manger dejeuner midi cantine panier restaurant', 'Repas de midi', eur(b.repas), "Dû si tu ne peux rentrer ni au travail ni chez toi entre 11h et 14h.\nEntre sites de ta caisse : seulement sans cantine ni repas fourni, et trajet de plus de 30 min aller-retour."],
-    ['diner soir manger panier restaurant', 'Repas du soir', eur(b.repas), 'Dû si tu ne peux pas être rentrée entre 18h et 21h.'],
-    ['hotel nuit dormir nuitee facture forfait', 'Découcher', `jusqu'à ${eur(b.plafond.paris)}`, `Si tu ne peux pas rentrer chez toi entre 0h et 5h.\nAvec facture : Paris ${eur(b.plafond.paris)} · 92-93-94 ${eur(b.plafond.petite)} · ailleurs ${eur(b.plafond.autre)}.\nSans facture : forfait ${eur(b.forfait)}.`],
-    ['tot tard veille lendemain horaires matin', 'Départ tôt, retour tard', '', 'Départ avant 6h ou retour après 22h : tu peux partir la veille ou rentrer le lendemain, repas et nuit remboursés.'],
-    ['navigo ticket rer metro bus train sncf ratp mobilis abonnement transport', 'Train, métro, bus', '', "1 jour dans la semaine : limite d'un ticket Mobilis.\n2 jours de suite ou plus : limite d'un Navigo semaine.\nDéjà un abonnement ? Seules les zones non couvertes."],
-    ['parking peage taxi stationnement autoroute justificatif photo ticket', 'Parking, péage, taxi', 'frais réels', "Remboursés sur justificatif : garde tes tickets et photographie-les dans l'appli."],
-    ['alienorh demande oubli vehicule periode mois tableau', 'Demande Alienorh', '', "Une seule demande par période (un mois civil maximum) : impossible d'ajouter un oubli ensuite.\nUn véhicule différent = une demande séparée.\nMatin + après-midi le même jour = une seule demande, sans ce tableau."],
+    ['voiture essence kilometre km distance domicile b2 cv taux', 'Kilomètres · taux Créteil B2', `${eur(b.b2[0]).replace(' €', '')} / ${eur(b.b2[1])}`, 'Distance retenue : la plus courte entre Créteil B2 → site et domicile → site, × 2 (aller-retour).\nHors Val-de-Marne : toujours depuis B2.\nTaux : 5 CV et moins / 6 CV et plus.', [U26], CAISSE],
+    ['manger dejeuner midi cantine panier restaurant', 'Repas de midi', eur(b.repas), "Dû si tu ne peux rentrer ni au travail ni chez toi entre 11h et 14h.\nEntre sites de ta caisse : seulement sans cantine ni repas fourni, et trajet de plus de 30 min aller-retour.", [P15, U26]],
+    ['diner soir manger panier restaurant', 'Repas du soir', eur(b.repas), 'Dû si tu ne peux pas être rentrée entre 18h et 21h.', [P15, U26]],
+    ['hotel nuit dormir nuitee facture forfait', 'Découcher', `jusqu'à ${eur(b.plafond.paris)}`, `Si tu ne peux pas rentrer chez toi entre 0h et 5h.\nAvec facture : Paris ${eur(b.plafond.paris)} · 92-93-94 ${eur(b.plafond.petite)} · ailleurs ${eur(b.plafond.autre)}.\nSans facture : forfait ${eur(b.forfait)}.`, [P15, U26]],
+    ['tot tard veille lendemain horaires matin', 'Départ tôt, retour tard', '', 'Départ avant 6h ou retour après 22h : tu peux partir la veille ou rentrer le lendemain, repas et nuit remboursés.', [P15]],
+    ['navigo ticket rer metro bus train sncf ratp mobilis abonnement transport', 'Train, métro, bus', '', "1 jour dans la semaine : limite d'un ticket Mobilis.\n2 jours de suite ou plus : limite d'un Navigo semaine.\nDéjà un abonnement ? Seules les zones non couvertes.", [P15], CAISSE],
+    ['parking peage taxi stationnement autoroute justificatif photo ticket', 'Parking, péage, taxi', 'frais réels', "Remboursés sur justificatif : garde tes tickets et photographie-les dans l'appli.", [P15]],
+    ['alienorh demande oubli vehicule periode mois tableau', 'Demande Alienorh', '', "Une seule demande par période (un mois civil maximum) : impossible d'ajouter un oubli ensuite.\nUn véhicule différent = une demande séparée.\nMatin + après-midi le même jour = une seule demande, sans ce tableau.", [], CAISSE],
   ];
   return `
   ${head('Mes droits', { back: '#/conseil', sub: `Règles des frais de déplacement, protocole UCANSS · montants ${b.annee}` })}
   <label class="field"><input type="search" id="qDroits" placeholder="Rechercher : repas, hôtel, Navigo…" aria-label="Rechercher dans mes droits" autocomplete="off"></label>
   <p class="empty hidden" id="noDroits">Aucun résultat. Essaie un autre mot.</p>
-  ${items.map(([k, t, a, x]) => `<section class="card" style="gap:6px" data-search="${esc(norm(k + ' ' + t + ' ' + a + ' ' + x))}"><div class="rowline" style="align-items:baseline"><h2>${esc(t)}</h2><span style="font-size:13px;font-weight:600;color:var(--blue);white-space:nowrap">${esc(a)}</span></div>
-    <p style="margin:0;font-size:14px;color:var(--soft);line-height:1.45;white-space:pre-line">${esc(x)}</p></section>`).join('')}
+  ${items.map(([k, t, a, x, links = [], caisse = '']) => `<section class="card" style="gap:6px" data-search="${esc(norm(k + ' ' + t + ' ' + a + ' ' + x))}"><div class="rowline" style="align-items:baseline"><h2>${esc(t)}</h2><span style="font-size:13px;font-weight:600;color:var(--blue);white-space:nowrap">${esc(a)}</span></div>
+    <p style="margin:0;font-size:14px;color:var(--soft);line-height:1.45;white-space:pre-line">${esc(x)}</p>
+    ${links.map(([u, l]) => `<a class="src" href="${u}" target="_blank" rel="noopener">Source : ${esc(l)} ›</a>`).join('')}${caisse ? `<p class="srcnote">${esc(caisse)}</p>` : ''}</section>`).join('')}
   <p class="sub" style="margin:0">Montants revalorisés chaque 1er janvier. En cas de doute, la règle de ta caisse et ton service du personnel font foi.</p>`;
 }
 
@@ -347,11 +372,15 @@ function viewReglages() {
   return `
   ${head('Réglages')}
   <section class="card">
+    <h2>Mon domicile</h2>
+    ${field('Adresse', `<input data-s="adresse" value="${esc(st.adresse)}" autocomplete="street-address" placeholder="n°, rue, code postal, ville">`)}
+    <div class="field">Habites-tu dans le Val-de-Marne ?${seg('habite94', [['true', 'Oui'], ['false', 'Non (départ B2)']], String(st.habite94))}</div>
+    ${st.habite94 ? `<a class="link" href="#/sites" style="display:flex;align-items:center">Distances domicile → sites (${S.sites.filter(x => x.kmDom != null && x.kmDom !== '').length}/${S.sites.length} renseignées) ›</a>` : `<p class="srcnote">Hors Val-de-Marne, tes km partent toujours de Créteil B2.</p>`}
+  </section>
+  <section class="card">
     <h2>Mon profil (pour le tableau Excel)</h2>
     <div class="grid2">${field('Nom', `<input data-s="nom" value="${esc(st.nom)}" autocomplete="family-name">`)}${field('Prénom', `<input data-s="prenom" value="${esc(st.prenom)}" autocomplete="given-name">`)}</div>
     <div class="grid2">${field("N° d'agent", `<input data-s="agent" inputmode="numeric" value="${esc(st.agent)}">`)}${field('Point de départ', `<input data-s="depart" value="${esc(st.depart)}">`)}</div>
-    ${field('Adresse du domicile (pour les itinéraires)', `<input data-s="adresse" value="${esc(st.adresse)}" autocomplete="street-address" placeholder="n°, rue, code postal, ville">`)}
-    <div class="field">Habites-tu dans le Val-de-Marne ?${seg('habite94', [['true', 'Oui'], ['false', 'Non (départ B2)']], String(st.habite94))}</div>
     <div class="field">Puissance de la voiture${seg('cv', [['5', '5 CV et moins'], ['6', '6 CV et plus']], String(st.cv))}</div>
     <div class="field">Taux kilométrique appliqué${seg('taux', [['b2', 'Créteil B2'], ['plein', 'Plein']], st.taux)}</div>
     ${check('navigo', "J'ai déjà un abonnement Navigo", st.navigo, 'between')}
@@ -372,7 +401,13 @@ function viewReglages() {
       <div class="rowline"><span class="muted">Km plein (≤ 5 CV / 6 CV et +)</span><span>${eur(b.plein[0])} / ${eur(b.plein[1])}</span></div>
       <div class="rowline"><span class="muted">Découcher (forfait)</span><span>${eur(b.forfait)}</span></div>`}
   </section>
+  <section class="card">
+    <h2>Apparence</h2>
+    ${seg('theme', [['auto', 'Auto'], ['jour', 'Jour'], ['nuit', 'Nuit']], st.theme || 'auto')}
+    <p class="srcnote">Auto suit le réglage de ton téléphone.</p>
+  </section>
   <a class="navcard" href="#/droits"><span>Mes droits</span><span class="muted">›</span></a>
+  <a class="navcard" href="#/installer"><span>Installer sur un autre téléphone</span><span class="muted">›</span></a>
   <a class="navcard" href="#/sites"><span>Sites et distances (${S.sites.length})</span><span class="muted">›</span></a>
   <section class="card">
     <h2>Sauvegarde</h2>
@@ -387,10 +422,10 @@ function viewReglages() {
 function viewSites() {
   return `
   ${head('Sites et distances', { back: '#/reglages', sub: 'Distances depuis Créteil B2 (trajet simple, liste du service du personnel).' })}
-  <div class="list">${S.sites.map(s => `<a class="item" href="#/site/${s.id}"><div style="min-width:0"><p class="t">${esc(s.nom)}${s.sure ? '' : ' ⚠️'}</p>
+  <div class="list">${S.sites.map(s => `<a class="item" href="#/site/${s.id}"><div style="min-width:0"><p class="t">${esc(s.nom)}${s.sure ? '' : ' <span class="tag">· à vérifier</span>'}</p>
     <p class="d">B2 : ${kmTxt(s.kmB2)}${S.settings.habite94 ? ` · domicile : ${s.kmDom != null && s.kmDom !== '' ? kmTxt(num(s.kmDom)) : 'à renseigner'}` : ''}</p></div><span class="muted" style="font-size:18px">›</span></a>`).join('')}</div>
   <button class="btn ghost" data-act="addSite">+ Ajouter un site</button>
-  <p class="sub" style="margin:0">⚠️ = adresse à vérifier.</p>`;
+  <p class="sub" style="margin:0">« À vérifier » : adresse trouvée dans un annuaire public, confirme-la si tu peux.</p>`;
 }
 function mapsLinks(s) {
   const home = S.settings.adresse.trim(); const dest = s.adresse;
@@ -407,7 +442,7 @@ function viewSite(id) {
     ${field('Nom affiché', `<input data-site="nom" value="${esc(s.nom)}">`)}
     ${field('Nom dans le tableau Excel', `<input data-site="label" value="${esc(s.label)}">`)}
     ${field('Adresse', `<input data-site="adresse" value="${esc(s.adresse)}">`)}
-    ${s.sure ? '' : `<p class="sub" style="margin:0">⚠️ Adresse trouvée dans un annuaire public, à vérifier.</p>`}
+    ${s.sure ? '' : `<p class="sub" style="margin:0">Adresse trouvée dans un annuaire public, à vérifier.</p>`}
     ${check('sure', 'Adresse vérifiée', s.sure)}
     ${field('Distance Créteil B2 → site (km, trajet simple)', `<input data-site="kmB2" inputmode="decimal" value="${s.kmB2}">`)}
   </section>
@@ -422,36 +457,76 @@ function viewSite(id) {
   ${s.id.startsWith('u') ? `<button class="btn danger" data-act="delSite" data-id="${s.id}">Supprimer ce site</button>` : ''}`;
 }
 
+/* ===================== Accueil (1re ouverture) ===================== */
+function viewAccueil(n) {
+  const st = S.settings;
+  const steps = {
+    1: ['Bonjour\u00a0! On fait connaissance\u00a0?', "Ton nom et ton n° d'agent, et je remplis ton tableau Excel à ta place. Plus jamais de recopie !",
+      `<section class="card"><div class="grid2">${field('Nom', `<input data-s="nom" value="${esc(st.nom)}" autocomplete="family-name">`)}${field('Prénom', `<input data-s="prenom" value="${esc(st.prenom)}" autocomplete="given-name">`)}</div>${field("N° d'agent", `<input data-s="agent" inputmode="numeric" value="${esc(st.agent)}">`)}</section>`],
+    2: ['Tu habites où\u00a0?', "C'est juste pour calculer tes km au plus juste. Promis, ça reste sur ton téléphone.",
+      `<section class="card">${field('Adresse', `<input data-s="adresse" value="${esc(st.adresse)}" autocomplete="street-address" placeholder="n°, rue, code postal, ville">`)}<div class="field">Habites-tu dans le Val-de-Marne ?${seg('habite94', [['true', 'Oui'], ['false', 'Non']], String(st.habite94))}</div><p class="srcnote">Pas dans le 94 ? Pas de souci, tes km partiront de Créteil B2.</p></section>`],
+    3: ['Et ta voiture\u00a0?', "Jette un œil à ta carte grise, case P.6 : c'est elle qui fixe le prix de ton km.",
+      `<section class="card">${seg('cv', [['5', '5 CV et moins'], ['6', '6 CV et plus']], String(st.cv))}<p class="srcnote">Taux Créteil B2 : ${eur(st.baremes.b2[0])}/km (5 CV et moins) ou ${eur(st.baremes.b2[1])}/km (6 CV et plus).</p></section><p class="sub" style="margin:0;text-align:center">Tu pourras tout changer quand tu veux dans Réglages.</p>`],
+  };
+  const [t, x, inner] = steps[n] || steps[1];
+  return `
+  <div class="head"><div class="l">${LOGO.replace('width="18" height="18"', 'width="36" height="36"')}<span style="font-size:18px;font-weight:700;color:var(--h1)">Zarmig</span></div><span class="over">Étape ${n} sur 3</span></div>
+  <div class="dots">${[1, 2, 3].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>
+  <div><h1 style="font-size:26px;margin-top:8px">${esc(t)}</h1><p class="sub" style="font-size:15px">${esc(x)}</p></div>
+  ${inner}
+  <div style="margin-top:auto;display:flex;flex-direction:column;gap:6px;padding-top:20px">
+    <button class="btn big" data-act="onbNext" data-n="${n}">${n === 3 ? "C'est parti !" : 'Continuer'}</button>
+    <button class="link" data-act="onbSkip" style="align-self:center">Je ferai ça plus tard</button>
+  </div>`;
+}
+
+/* ===================== Thème jour / nuit ===================== */
+const darkMQ = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme() {
+  const m = S.settings?.theme || 'auto';
+  const dark = m === 'nuit' || (m === 'auto' && darkMQ && darkMQ.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = dark ? '#0E1626' : '#0C419A';
+}
+if (darkMQ && darkMQ.addEventListener) darkMQ.addEventListener('change', applyTheme);
+
 /* ===================== Routeur et rendu ===================== */
-function route() { return (location.hash || '#/mois').slice(2).split('/'); }
+function route() { const r = (location.hash || '#/pointage').slice(2).split('/'); if (r[0] === 'ajouter') r[0] = 'pointage'; return r; }
 async function render() {
   const [r, p] = route();
-  const views = { mois: viewMois, ajouter: viewSaisie, conseil: viewConseil, droits: viewDroits, reglages: viewReglages, sites: viewSites, site: () => viewSite(p), installer: viewInstaller };
-  const fn = views[r] || viewMois;
+  const views = { accueil: () => viewAccueil(Number(p) || 1), historique: viewHistorique, pointage: viewSaisie, mois: viewMois, conseil: viewConseil, droits: viewDroits, reglages: viewReglages, sites: viewSites, site: () => viewSite(p), installer: viewInstaller };
+  const fn = views[r] || viewSaisie;
+  document.body.classList.toggle('onb', r === 'accueil');
   const scroll = window.scrollY;
   $('#view').innerHTML = fn();
-  const tab = { installer: 'mois', ajouter: 'ajouter', conseil: 'conseil', droits: 'conseil', reglages: 'reglages', sites: 'reglages', site: 'reglages' }[r] || 'mois';
+  const tab = { installer: 'pointage', historique: 'mois', pointage: 'pointage', mois: 'mois', conseil: 'conseil', droits: 'conseil', reglages: 'reglages', sites: 'reglages', site: 'reglages' }[r] || 'pointage';
   document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   if (render._last === location.hash) window.scrollTo(0, scroll); else window.scrollTo(0, 0);
   render._last = location.hash;
   document.querySelectorAll('img[data-photo]').forEach(async img => { const p = await DB.get(img.dataset.photo, 'photos'); if (p) img.src = URL.createObjectURL(p.blob); });
 }
-window.addEventListener('hashchange', () => { if (route()[0] === 'ajouter' && !location.hash.includes('keep')) { /* nouvelle saisie */ } render(); });
+window.addEventListener('hashchange', () => { if (route()[0] === 'pointage' && !location.hash.includes('keep')) { /* nouvelle saisie */ } render(); });
 
 /* ===================== Interactions ===================== */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-seg],[data-edit],[data-delfrais]'); if (!el) return;
+  const el = e.target.closest('[data-act],[data-seg],[data-edit],[data-delfrais],[data-month]'); if (!el) return;
   const [r] = route();
   if (el.dataset.seg) {
     const k = el.dataset.seg, v = el.dataset.val;
-    if (r === 'ajouter') { draft[k] = v; if (k === 'mode') draft.plus30 = null; }
+    if (r === 'pointage') { draft[k] = v; if (k === 'mode') draft.plus30 = null; }
     else if (r === 'installer') { tutoOS = v; }
-    else if (r === 'reglages') { S.settings[k] = v === 'true' ? true : v === 'false' ? false : (k === 'cv' ? Number(v) : v); await saveSettings(); }
+    else if (r === 'accueil') { S.settings[k] = v === 'true' ? true : v === 'false' ? false : (k === 'cv' ? Number(v) : v); await saveSettings(); }
+    else if (r === 'reglages') { S.settings[k] = v === 'true' ? true : v === 'false' ? false : (k === 'cv' ? Number(v) : v); await saveSettings(); if (k === 'theme') applyTheme(); }
     return render();
   }
-  if (el.dataset.edit) { const d = S.days.find(x => x.id === el.dataset.edit); draft = JSON.parse(JSON.stringify(d)); draft._new = false; location.hash = '#/ajouter'; return; }
+  if (el.dataset.month) { curMonth = el.dataset.month; location.hash = '#/mois'; return; }
+  if (el.dataset.edit) { const d = S.days.find(x => x.id === el.dataset.edit); draft = JSON.parse(JSON.stringify(d)); draft._new = false; location.hash = '#/pointage'; return; }
   if (el.dataset.delfrais != null) { draft.frais.splice(Number(el.dataset.delfrais), 1); return render(); }
   const a = el.dataset.act;
+  if (a === 'onbNext') { const n = Number(el.dataset.n); if (n >= 3) { S.settings.onboarded = true; await saveSettings(); location.hash = '#/pointage'; } else location.hash = '#/accueil/' + (n + 1); return; }
+  if (a === 'onbSkip') { S.settings.onboarded = true; await saveSettings(); location.hash = '#/pointage'; return; }
+  if (a === 'prevY') { curYear--; return render(); }
+  if (a === 'nextY') { curYear++; return render(); }
   if (a === 'hideInstall') { installHidden = true; try { sessionStorage.setItem('zarmig-install-hide', '1'); } catch {} return render(); }
   if (a === 'prev') return shiftMonth(-1);
   if (a === 'next') return shiftMonth(1);
@@ -482,7 +557,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', async e => {
   const t = e.target; const [r, p] = route();
   const val = t.type === 'checkbox' ? t.checked : t.value;
-  if (r === 'ajouter' && draft) {
+  if (r === 'pointage' && draft) {
     if (t.dataset.frais != null) { draft.frais[Number(t.dataset.frais)][t.dataset.fk] = val; return render(); }
     const k = t.dataset.k; if (!k) return;
     if (k === 'natureSel') draft.nature = val === 'AUTRE' ? 'AUTRE' : val;
@@ -491,6 +566,7 @@ document.addEventListener('change', async e => {
     return render();
   }
   if (r === 'conseil' && t.dataset.c) { cons[t.dataset.c] = val; return render(); }
+  if (r === 'accueil' && t.dataset.s) { S.settings[t.dataset.s] = val; await saveSettings(); return; }
   if (r === 'reglages') {
     if (t.dataset.s) { S.settings[t.dataset.s] = val; await saveSettings(); return; }
     if (t.dataset.k) { S.settings[t.dataset.k] = val; await saveSettings(); return; }
@@ -682,15 +758,18 @@ $('#restoreInput').addEventListener('change', async e => {
     await DB.clear('photos');
     for (const [k, p] of Object.entries(data.photos || {})) { const blob = await (await fetch(p.data)).blob(); await DB.set(k, { blob, w: p.w, h: p.h }, 'photos'); }
     S.settings = data.settings; S.sites = data.sites; S.days = data.days;
-    await saveSettings(); await saveSites(); await saveDays(); await load(); toast('Sauvegarde restaurée'); render();
+    await saveSettings(); await saveSites(); await saveDays(); await load(); applyTheme(); toast('Sauvegarde restaurée'); render();
   } catch { toast("Ce fichier n'est pas une sauvegarde valide."); }
 });
 
 /* ===================== Démarrage ===================== */
 (async () => {
   await load();
+  if (S.settings.onboarded == null) { S.settings.onboarded = !!(S.settings.nom || S.days.length); await saveSettings(); }
+  applyTheme();
+  if (!S.settings.onboarded && !location.hash.startsWith('#/accueil')) location.hash = '#/accueil/1';
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  window.addEventListener('hashchange', () => { if (route()[0] !== 'ajouter') draft = draft && !draft._new ? null : draft; });
+  window.addEventListener('hashchange', () => { if (route()[0] !== 'pointage') draft = draft && !draft._new ? null : draft; });
   render();
 })();
