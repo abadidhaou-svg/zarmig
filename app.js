@@ -7,17 +7,17 @@ const SITES_DEFAUT = [
   ['BONNEUIL', 'Bonneuil-sur-Marne', 2.5, '5 rue Paul-Vaillant-Couturier, 94380 Bonneuil-sur-Marne', true],
   ['BRY', 'Bry-sur-Marne', 11, 'Bry-sur-Marne 94360', false],
   ['CACHAN', 'Cachan', 13, 'Cachan 94230', false],
-  ['CHAMPIGNY STALINGRAD', 'Champigny · Stalingrad', 8, 'Avenue de Stalingrad, 94500 Champigny-sur-Marne', false],
-  ['CHAMPIGNY ABREUVOIR', 'Champigny · Abreuvoir', 10, "7 rue de l'Abreuvoir, 94500 Champigny-sur-Marne", true],
+  ['CHAMPIGNY', 'Champigny · Stalingrad', 8, 'Avenue de Stalingrad, 94500 Champigny-sur-Marne', false],
+  ['CHAMPIGNY', 'Champigny · Abreuvoir', 10, "7 rue de l'Abreuvoir, 94500 Champigny-sur-Marne", true],
   ['CHARENTON', 'Charenton-le-Pont', 7, 'Charenton-le-Pont 94220', false],
   ['CHENNEVIERES', 'Chennevières-sur-Marne', 10, 'Chennevières-sur-Marne 94430', false],
   ['CHEVILLY LARUE', 'Chevilly-Larue', 9.5, '60 avenue Franklin-Roosevelt, 94550 Chevilly-Larue', true],
   ['CHOISY LE ROI', 'Choisy-le-Roi', 6, '1 place Brossolette, 94600 Choisy-le-Roi', false],
-  ['CRETEIL MONT MESLY', 'Créteil · Mont-Mesly', 1, '10 avenue Georges-Duhamel, 94000 Créteil', false],
+  ['CRETEIL', 'Créteil · Mont-Mesly', 1, '10 avenue Georges-Duhamel, 94000 Créteil', false],
   ['FONTENAY', 'Fontenay-sous-Bois', 9.5, 'Fontenay-sous-Bois 94120', false],
   ['FRESNES', 'Fresnes', 13, '28 rue Maurice-Ténine, 94260 Fresnes', true],
-  ['IVRY STALINGRAD', 'Ivry · Stalingrad', 9.5, '124 boulevard de Stalingrad, 94200 Ivry-sur-Seine', true],
-  ['IVRY THOREZ', 'Ivry · Thorez', 9, '193 avenue Maurice-Thorez, 94200 Ivry-sur-Seine', true],
+  ['IVRY', 'Ivry · Stalingrad', 9.5, '124 boulevard de Stalingrad, 94200 Ivry-sur-Seine', true],
+  ['IVRY', 'Ivry · Thorez', 9, '193 avenue Maurice-Thorez, 94200 Ivry-sur-Seine', true],
   ['JOINVILLE', 'Joinville-le-Pont', 5.5, 'Joinville-le-Pont 94340', false],
   ['KREMLIN BICETRE', 'Le Kremlin-Bicêtre', 12, '28-34 rue Benoît-Malon, 94270 Le Kremlin-Bicêtre', false],
 ].map((s, i) => ({ id: 's' + (i + 1), label: s[0], nom: s[1], kmB2: s[2], adresse: s[3], sure: s[4], kmDom: null }));
@@ -26,6 +26,7 @@ const BAREMES_2026 = {
   annee: 2026, repas: 30.11, forfait: 60.22,
   b2: [0.53, 0.77], plein: [0.75, 0.88],
   plafond: { paris: 156.04, petite: 141.86, autre: 120.58 },
+  navigoJour: 12.30, navigoSemaine: 32.40,
 };
 const SETTINGS_DEFAUT = {
   nom: '', prenom: '', agent: '', adresse: '', habite94: true, cv: 5, taux: 'b2', navigo: false,
@@ -69,6 +70,8 @@ async function load() {
   S.settings = Object.assign({}, SETTINGS_DEFAUT, (await DB.get('settings')) || {});
   S.settings.baremes = Object.assign({}, BAREMES_2026, S.settings.baremes || {});
   S.sites = (await DB.get('sites')) || SITES_DEFAUT.map(s => ({ ...s }));
+  const LABELS_V1 = { 'CHAMPIGNY STALINGRAD': 'CHAMPIGNY', 'CHAMPIGNY ABREUVOIR': 'CHAMPIGNY', 'CRETEIL MONT MESLY': 'CRETEIL', 'IVRY STALINGRAD': 'IVRY', 'IVRY THOREZ': 'IVRY' };
+  S.sites.forEach(x => { if (LABELS_V1[x.label]) x.label = LABELS_V1[x.label]; });
   S.days = (await DB.get('days')) || [];
 }
 const saveSettings = () => DB.set('settings', S.settings);
@@ -131,9 +134,23 @@ function calcDay(day) {
   const total = kmEur + repasEur + decEur + col.G + col.H + col.I + col.M;
   return { km, kmEur, plus30, midi, midiPossible, soir, soirPossible, repas, repasEur, dec, decEur, ...col, hotel, total };
 }
+function weekKey(iso) { const d = dateObj(iso); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+function transportCap(days) {
+  const b = S.settings.baremes, weeks = {};
+  days.forEach(d => { const c = calcDay(d); const tr = c.G + c.H; if (tr > 0) (weeks[weekKey(d.date)] ||= []).push(tr); });
+  let reduction = 0;
+  Object.values(weeks).forEach(list => {
+    const sum = list.reduce((a, x) => a + x, 0);
+    const cap = list.length === 1 ? Math.min(sum, b.navigoJour ?? 12.30) : Math.min(sum, b.navigoSemaine ?? 32.40, list.reduce((a, x) => a + Math.min(x, b.navigoJour ?? 12.30), 0));
+    reduction += sum - cap;
+  });
+  return reduction;
+}
 function sumDays(days) {
-  const t = { km: 0, kmEur: 0, repas: 0, repasEur: 0, dec: 0, decEur: 0, autres: 0, total: 0 };
+  const t = { km: 0, kmEur: 0, repas: 0, repasEur: 0, dec: 0, decEur: 0, autres: 0, total: 0, plafond: 0 };
+  t.plafond = transportCap(days);
   days.forEach(d => { const c = calcDay(d); t.km += c.km; t.kmEur += c.kmEur; t.repas += c.repas; t.repasEur += c.repasEur; t.dec += c.dec; t.decEur += c.decEur; t.autres += c.G + c.H + c.I + c.M; t.total += c.total; });
+  t.autres -= t.plafond; t.total -= t.plafond;
   return t;
 }
 const monthDays = ym => S.days.filter(d => d.date.startsWith(ym)).sort((a, b) => a.date.localeCompare(b.date) || (a.depart || '').localeCompare(b.depart || ''));
@@ -183,8 +200,9 @@ function viewMois() {
   days.forEach(d => { const c = calcDay(d); if (c.repas === 0 && !d.repasFourni && !d.cantine && c.midiPossible) alerts.push(`Le ${dateCourt(d.date).toLowerCase()} n'a pas de repas.`); });
   const sansPhoto = days.reduce((n, d) => n + (d.frais || []).filter(f => !f.photoId).length, 0);
   if (sansPhoto) alerts.push(`${sansPhoto} frais sans photo de justificatif.`);
+  const plafondNote = t.plafond > 0 ? `<div class="note info">Tes frais de train et métro dépassent le plafond (Navigo Jour ou Navigo Semaine) : l'estimation retire ${eur(t.plafond)}.</div>` : '';
   const now = new Date(); const lb = S.settings.lastBackup ? new Date(S.settings.lastBackup) : null;
-  const needBackup = S.settings.rappel && S.days.length && (!lb || lb.getMonth() !== now.getMonth() || lb.getFullYear() !== now.getFullYear()) && (now.getDate() >= 25 || !lb);
+  const needBackup = S.settings.rappel && S.days.length && ((now.getDate() >= 25 && (!lb || lb.getMonth() !== now.getMonth() || lb.getFullYear() !== now.getFullYear())) || (lb && now - lb > 35 * 86400000));
   return `
   ${head(`${cap(MOIS[m - 1])} ${y}`, { over: 'Zarmig', logo: true, right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prev" aria-label="Mois précédent">‹</button><button class="sq" data-act="next" aria-label="Mois suivant">›</button></div>` })}
   <section class="hero">
@@ -197,8 +215,9 @@ function viewMois() {
     </div>
   </section>
   ${needBackup ? `<div class="note warn"><strong>Pense à sauvegarder.</strong> <a href="#/reglages">Sauvegarder maintenant ›</a></div>` : ''}
+  ${plafondNote}
   ${alerts.length ? `<div class="note warn"><strong>Rien oublié ?</strong> ${alerts.map(esc).join(' ')} Vérifie avant ta demande Alienorh.</div>` : ''}
-  <div class="head"><h2 style="font-size:16px">Journées (${days.length})</h2><div style="display:flex;gap:16px"><a href="#/historique" class="link">Historique</a><a href="#/pointage" class="link">+ Pointer</a></div></div>
+  <div class="head"><h2 style="font-size:16px">Journées (${days.length})</h2><div style="display:flex;gap:16px"><a href="#/historique" class="link">Historique</a><button class="link" data-act="pointerMois">+ Pointer</button></div></div>
   <div class="list">
     ${days.length ? days.map(d => { const c = calcDay(d);
       const det = [d.mode === 'voiture' ? kmTxt(c.km) : 'transports', c.repas ? `${c.repas} repas` : (d.repasFourni ? 'repas fourni' : 'sans repas'), c.dec ? 'découcher' : ''].filter(Boolean).join(' · ');
@@ -299,7 +318,7 @@ function viewSaisie() {
 /* ===================== Écran : Conseil ===================== */
 const cons = { siteId: null, depart: '08:00', retour: '17:00' };
 function viewConseil() {
-  if (!cons.siteId) cons.siteId = S.sites[0]?.id;
+  if (!cons.siteId) { const last = [...S.days].sort((a, b) => b.date.localeCompare(a.date))[0]; cons.siteId = last?.siteId !== 'autre' && last?.siteId || S.sites[0]?.id; if (last) { cons.depart = last.depart || cons.depart; cons.retour = last.retour || cons.retour; } }
   const base = { siteId: cons.siteId, depart: cons.depart, retour: cons.retour, frais: [], decoucher: 'aucun', plus30: null };
   const v = calcDay({ ...base, mode: 'voiture' }); const t = calcDay({ ...base, mode: 'transports' });
   const vEur = v.total, tEur = t.total; const diff = v.repas !== t.repas;
@@ -351,7 +370,7 @@ function viewDroits() {
     ['diner soir manger panier restaurant', 'Repas du soir', eur(b.repas), 'Dû si tu ne peux pas être rentrée entre 18h et 21h.', [P15, U26]],
     ['hotel nuit dormir nuitee facture forfait', 'Découcher', `jusqu'à ${eur(b.plafond.paris)}`, `Si tu ne peux pas rentrer chez toi entre 0h et 5h.\nAvec facture : Paris ${eur(b.plafond.paris)} · 92-93-94 ${eur(b.plafond.petite)} · ailleurs ${eur(b.plafond.autre)}.\nSans facture : forfait ${eur(b.forfait)}.`, [P15, U26]],
     ['tot tard veille lendemain horaires matin', 'Départ tôt, retour tard', '', 'Départ avant 6h ou retour après 22h : tu peux partir la veille ou rentrer le lendemain, repas et nuit remboursés.', [P15]],
-    ['navigo ticket rer metro bus train sncf ratp mobilis abonnement transport', 'Train, métro, bus', '', "1 jour dans la semaine : limite d'un ticket Mobilis.\n2 jours de suite ou plus : limite d'un Navigo semaine.\nDéjà un abonnement ? Seules les zones non couvertes.", [P15], CAISSE],
+    ['navigo ticket rer metro bus train sncf ratp mobilis abonnement transport', 'Train, métro, bus', '', "1 jour dans la semaine : limite d'un Navigo Jour (ex-Mobilis, ${eur(b.navigoJour)}).\n2 jours ou plus : limite d'un Navigo Semaine (${eur(b.navigoSemaine)}).\nL'appli applique ce plafond toute seule dans l'estimation.\nDéjà un abonnement ? Seules les zones non couvertes.", [P15], CAISSE],
     ['parking peage taxi stationnement autoroute justificatif photo ticket', 'Parking, péage, taxi', 'frais réels', "Remboursés sur justificatif : garde tes tickets et photographie-les dans l'appli.", [P15]],
     ['alienorh demande oubli vehicule periode mois tableau', 'Demande Alienorh', '', "Une seule demande par période (un mois civil maximum) : impossible d'ajouter un oubli ensuite.\nUn véhicule différent = une demande séparée.\nMatin + après-midi le même jour = une seule demande, sans ce tableau.", [], CAISSE],
   ];
@@ -395,11 +414,13 @@ function viewReglages() {
       ${field('Découcher forfait (€)', `<input data-b="forfait" inputmode="decimal" value="${b.forfait}">`)}
       <div class="grid2">${field('Plafond Paris', `<input data-b="plafond.paris" inputmode="decimal" value="${b.plafond.paris}">`)}${field('Plafond 92-93-94', `<input data-b="plafond.petite" inputmode="decimal" value="${b.plafond.petite}">`)}</div>
       ${field('Plafond ailleurs', `<input data-b="plafond.autre" inputmode="decimal" value="${b.plafond.autre}">`)}
+      <div class="grid2">${field('Navigo Jour', `<input data-b="navigoJour" inputmode="decimal" value="${b.navigoJour}">`)}${field('Navigo Semaine', `<input data-b="navigoSemaine" inputmode="decimal" value="${b.navigoSemaine}">`)}</div>
       <button class="link" data-act="resetBaremes" style="align-self:flex-start">Remettre les barèmes 2026</button>` : `
       <div class="rowline"><span class="muted">Repas</span><span>${eur(b.repas)}</span></div>
       <div class="rowline"><span class="muted">Km Créteil B2 (≤ 5 CV / 6 CV et +)</span><span>${eur(b.b2[0])} / ${eur(b.b2[1])}</span></div>
       <div class="rowline"><span class="muted">Km plein (≤ 5 CV / 6 CV et +)</span><span>${eur(b.plein[0])} / ${eur(b.plein[1])}</span></div>
-      <div class="rowline"><span class="muted">Découcher (forfait)</span><span>${eur(b.forfait)}</span></div>`}
+      <div class="rowline"><span class="muted">Découcher (forfait)</span><span>${eur(b.forfait)}</span></div>
+      <div class="rowline"><span class="muted">Plafond transports (Navigo Jour / Semaine)</span><span>${eur(b.navigoJour)} / ${eur(b.navigoSemaine)}</span></div>`}
   </section>
   <section class="card">
     <h2>Apparence</h2>
@@ -528,14 +549,18 @@ document.addEventListener('click', async e => {
   if (a === 'prevY') { curYear--; return render(); }
   if (a === 'nextY') { curYear++; return render(); }
   if (a === 'hideInstall') { installHidden = true; try { sessionStorage.setItem('zarmig-install-hide', '1'); } catch {} return render(); }
+  if (a === 'pointerMois') { draft = newDraft(); if (curMonth !== todayISO().slice(0, 7)) draft.date = curMonth + '-01'; location.hash = '#/pointage'; return; }
   if (a === 'prev') return shiftMonth(-1);
   if (a === 'next') return shiftMonth(1);
   if (a === 'photo') return $('#photoInput').click();
   if (a === 'fraisSansPhoto') { draft.frais.push({ id: uid(), type: 'parking', montant: '', photoId: null }); return render(); }
   if (a === 'saveDay') {
     if (!draft.date) return toast('Choisis une date.');
+    if (draft.nature === 'AUTRE' || (!NATURES.includes(draft.nature) && !String(draft.nature || '').trim())) return toast('Précise la nature du déplacement.');
+    if (draft.siteId === 'autre' && !String(draft.arriveeLibre || '').trim()) return toast("Indique le lieu d'arrivée.");
+    const dup = S.days.find(x => x.id !== draft.id && x.date === draft.date && x.siteId === draft.siteId && x.depart === draft.depart);
+    if (dup && !confirm('Tu as déjà pointé cette journée à ce site. Enregistrer quand même ?')) return;
     const d = { ...draft }; delete d._new;
-    if (d.nature === 'AUTRE') d.nature = '';
     const i = S.days.findIndex(x => x.id === d.id); if (i >= 0) S.days[i] = d; else S.days.push(d);
     await saveDays(); curMonth = d.date.slice(0, 7); draft = null; toast('Journée enregistrée'); location.hash = '#/mois'; return;
   }
