@@ -151,6 +151,25 @@ const field = (label, inner) => `<label class="field">${esc(label)}${inner}</lab
 const check = (name, label, on, extra = '') => `<label class="check ${extra}">${extra ? esc(label) : ''}<input type="checkbox" data-k="${name}" ${on ? 'checked' : ''}>${extra ? '' : esc(label)}</label>`;
 const siteOptions = sel => S.sites.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.nom)}</option>`).join('');
 
+/* ===================== Installation ===================== */
+const isInstalled = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installHidden = false; try { installHidden = sessionStorage.getItem('zarmig-install-hide') === '1'; } catch {}
+let tutoOS = null;
+function viewInstaller() {
+  if (!tutoOS) tutoOS = isIOS() ? 'ios' : 'android';
+  const ios = tutoOS === 'ios';
+  const steps = ios
+    ? ['Ouvre le lien dans <strong>Safari</strong> (pas WhatsApp ni Chrome).', 'Appuie sur le bouton <strong>Partager</strong> en bas.', 'Choisis <strong>« Sur l\'écran d\'accueil »</strong>.', 'Appuie sur <strong>Ajouter</strong> en haut à droite.', 'Ouvre ensuite <strong>Zarmig depuis l\'icône</strong>.']
+    : ['Ouvre le lien dans <strong>Chrome</strong>.', 'Appuie sur le menu <strong>⋮</strong> en haut à droite.', 'Choisis <strong>« Installer l\'application »</strong>.', 'Appuie sur <strong>Installer</strong>.', 'Ouvre ensuite <strong>Zarmig depuis l\'icône</strong>.'];
+  return `
+  ${head('Installer Zarmig', { back: '#/mois', sub: '1 minute, puis l\'appli s\'ouvre en plein écran et marche sans réseau.' })}
+  ${seg('tutoOS', [['ios', 'iPhone'], ['android', 'Android']], tutoOS)}
+  <section class="card" style="align-items:center"><img src="${ios ? 'tuto-iphone.gif' : 'tuto-android.gif'}" alt="Tutoriel animé d'installation ${ios ? 'iPhone' : 'Android'}" style="width:100%;max-width:360px;border-radius:10px"></section>
+  <section class="card" style="gap:8px">${steps.map((t, i) => `<div class="rowline" style="justify-content:flex-start;font-size:14px;gap:10px"><span style="flex:none;width:26px;height:26px;border-radius:50%;background:var(--blue);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px">${i + 1}</span><span>${t}</span></div>`).join('')}</section>
+  <div class="note warn">${ios ? 'Le lien est dans WhatsApp ou SMS ? Appuie longuement dessus puis <strong>« Ouvrir dans Safari »</strong>.' : 'Le lien est dans WhatsApp ou SMS ? Appuie sur <strong>⋮</strong> puis <strong>« Ouvrir dans Chrome »</strong>.'}</div>`;
+}
+
 /* ===================== Écran : Mon mois ===================== */
 let curMonth = todayISO().slice(0, 7);
 function shiftMonth(n) { const [y, m] = curMonth.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); curMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); }
@@ -166,6 +185,7 @@ function viewMois() {
   const needBackup = S.settings.rappel && S.days.length && (!lb || lb.getMonth() !== now.getMonth() || lb.getFullYear() !== now.getFullYear()) && (now.getDate() >= 25 || !lb);
   return `
   ${head(`${cap(MOIS[m - 1])} ${y}`, { over: 'Zarmig', logo: true, right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prev" aria-label="Mois précédent">‹</button><button class="sq" data-act="next" aria-label="Mois suivant">›</button></div>` })}
+  ${!isInstalled() && !installHidden ? `<div class="navcard primary" style="gap:10px"><a href="#/installer" style="color:#fff;flex:1;display:flex;justify-content:space-between;align-items:center;min-height:44px"><span>Installer Zarmig sur ton téléphone</span><span>›</span></a><button class="x" data-act="hideInstall" aria-label="Masquer" style="background:transparent;border-color:rgba(255,255,255,.5);color:#fff">×</button></div>` : ''}
   <section class="hero">
     <div><p style="font-size:13px;opacity:.9">Estimation à percevoir</p><p class="big">${eur(t.total)}</p></div>
     <div class="grid2">
@@ -406,11 +426,11 @@ function viewSite(id) {
 function route() { return (location.hash || '#/mois').slice(2).split('/'); }
 async function render() {
   const [r, p] = route();
-  const views = { mois: viewMois, ajouter: viewSaisie, conseil: viewConseil, droits: viewDroits, reglages: viewReglages, sites: viewSites, site: () => viewSite(p) };
+  const views = { mois: viewMois, ajouter: viewSaisie, conseil: viewConseil, droits: viewDroits, reglages: viewReglages, sites: viewSites, site: () => viewSite(p), installer: viewInstaller };
   const fn = views[r] || viewMois;
   const scroll = window.scrollY;
   $('#view').innerHTML = fn();
-  const tab = { ajouter: 'ajouter', conseil: 'conseil', droits: 'conseil', reglages: 'reglages', sites: 'reglages', site: 'reglages' }[r] || 'mois';
+  const tab = { installer: 'mois', ajouter: 'ajouter', conseil: 'conseil', droits: 'conseil', reglages: 'reglages', sites: 'reglages', site: 'reglages' }[r] || 'mois';
   document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   if (render._last === location.hash) window.scrollTo(0, scroll); else window.scrollTo(0, 0);
   render._last = location.hash;
@@ -425,12 +445,14 @@ document.addEventListener('click', async e => {
   if (el.dataset.seg) {
     const k = el.dataset.seg, v = el.dataset.val;
     if (r === 'ajouter') { draft[k] = v; if (k === 'mode') draft.plus30 = null; }
+    else if (r === 'installer') { tutoOS = v; }
     else if (r === 'reglages') { S.settings[k] = v === 'true' ? true : v === 'false' ? false : (k === 'cv' ? Number(v) : v); await saveSettings(); }
     return render();
   }
   if (el.dataset.edit) { const d = S.days.find(x => x.id === el.dataset.edit); draft = JSON.parse(JSON.stringify(d)); draft._new = false; location.hash = '#/ajouter'; return; }
   if (el.dataset.delfrais != null) { draft.frais.splice(Number(el.dataset.delfrais), 1); return render(); }
   const a = el.dataset.act;
+  if (a === 'hideInstall') { installHidden = true; try { sessionStorage.setItem('zarmig-install-hide', '1'); } catch {} return render(); }
   if (a === 'prev') return shiftMonth(-1);
   if (a === 'next') return shiftMonth(1);
   if (a === 'photo') return $('#photoInput').click();
