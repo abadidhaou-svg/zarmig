@@ -32,9 +32,13 @@ const BAREMES_2026 = {
 };
 const SETTINGS_DEFAUT = {
   nom: '', prenom: '', agent: '', adresse: '', habite94: true, cv: 5, taux: 'b2', navigo: false,
-  depart: 'CRISTOLIEN', nature: 'ACCUEIL', gps: true, baremes: BAREMES_2026, lastBackup: null, rappel: true,
+  depart: 'CRISTOLIEN', nature: 'ACCUEIL', gps: true, kmDomCrist: null, homeGeo: null, theme: 'auto', baremes: BAREMES_2026, lastBackup: null, rappel: true,
 };
 const NATURES = ['ACCUEIL', 'FORMATION', 'MISSION'];
+const CRISTOLIEN = { nom: 'Cristolien', adresse: '93-95 avenue du Général de Gaulle, 94000 Créteil', lat: 48.795314, lng: 2.447196 };
+const KINDS = { deplacement: 'Déplacement', tt: 'Télétravail', formation: 'Formation', reunion: 'Réunion', conge: 'Congé' };
+const TICKET_KINDS = ['tt', 'formation', 'reunion'];
+const kindOf = d => d.kind || 'deplacement';
 const FRAIS_TYPES = [
   ['parking', 'Parking', 'M'], ['peage', 'Péage', 'M'], ['taxi', 'Taxi', 'M'], ['bus', 'Bus', 'M'],
   ['train', 'Train SNCF', 'G'], ['metro', 'Métro RATP', 'H'], ['avion', 'Avion', 'I'],
@@ -73,8 +77,9 @@ async function load() {
   S.settings.baremes = Object.assign({}, BAREMES_2026, S.settings.baremes || {});
   S.sites = (await DB.get('sites')) || SITES_DEFAUT.map(s => ({ ...s }));
   const LABELS_V1 = { 'CHAMPIGNY STALINGRAD': 'CHAMPIGNY', 'CHAMPIGNY ABREUVOIR': 'CHAMPIGNY', 'CRETEIL MONT MESLY': 'CRETEIL', 'IVRY STALINGRAD': 'IVRY', 'IVRY THOREZ': 'IVRY' };
-  S.sites.forEach(x => { if (LABELS_V1[x.label]) x.label = LABELS_V1[x.label]; const def = SITES_DEFAUT.find(d => d.id === x.id); if (x.lat == null && def && def.adresse === x.adresse) Object.assign(x, { lat: def.lat, lng: def.lng, prec: def.prec }); });
+  S.sites.forEach(x => { if (LABELS_V1[x.label]) x.label = LABELS_V1[x.label]; const def = SITES_DEFAUT.find(d => d.id === x.id); if (def && !String(x.nom || '').trim()) x.nom = def.nom; if (def && !String(x.label || '').trim()) x.label = def.label; if (x.lat == null && def && def.adresse === x.adresse) Object.assign(x, { lat: def.lat, lng: def.lng, prec: def.prec }); });
   S.days = (await DB.get('days')) || [];
+  const h94 = detect94(S.settings.adresse); if (h94 != null) S.settings.habite94 = h94;
 }
 const saveSettings = () => DB.set('settings', S.settings);
 const saveSites = () => DB.set('sites', S.sites);
@@ -107,9 +112,12 @@ const fraisType = id => FRAIS_TYPES.find(f => f[0] === id) || FRAIS_TYPES[FRAIS_
 function kmAller(day) {
   if (day.siteId === 'autre') return num(day.kmLibre);
   const s = siteById(day.siteId); if (!s) return 0;
-  if (S.settings.habite94 && s.kmDom != null && s.kmDom !== '') return Math.min(s.kmB2, num(s.kmDom));
+  const dom = kmDomEff(s);
+  if (S.settings.habite94 && dom != null) return Math.min(s.kmB2, dom);
   return s.kmB2;
 }
+function kmDomEff(s) { if (s.kmDom != null && s.kmDom !== '') return num(s.kmDom); if (s.kmDomAuto != null) return s.kmDomAuto; return null; }
+function kmFormation(d) { if (d.from === 'surplace') return 0; if (d.from === 'site') { const s = siteById(d.fromSite); return s ? s.kmB2 : 0; } return S.settings.kmDomCrist ?? 0; }
 function plus30Estime(day, mode) {
   const k = kmAller(day);
   return (mode || day.mode) === 'voiture' ? k >= 5 : k >= 1.5;
@@ -117,7 +125,11 @@ function plus30Estime(day, mode) {
 function tauxKm() { const b = S.settings.baremes; return (S.settings.taux === 'plein' ? b.plein : b.b2)[S.settings.cv === 6 ? 1 : 0]; }
 
 function calcDay(day) {
-  const b = S.settings.baremes;
+  const b = S.settings.baremes; const k = kindOf(day);
+  if (k !== 'deplacement') {
+    const km = (k === 'formation' || k === 'reunion') ? kmFormation(day) * 2 : 0; const kmEur = km * tauxKm();
+    return { km, kmEur, repas: 0, repasEur: 0, dec: 0, decEur: 0, G: 0, H: 0, I: 0, M: 0, hotel: 0, total: kmEur, ticket: TICKET_KINDS.includes(k) ? 1 : 0, midiPossible: false, soirPossible: false, plus30: false };
+  }
   const dep = minutes(day.depart), ret = minutes(day.retour);
   const km = day.mode === 'voiture' ? kmAller(day) * 2 : 0;
   const plus30 = day.plus30 == null ? plus30Estime(day) : day.plus30;
@@ -125,7 +137,8 @@ function calcDay(day) {
   const midi = midiPossible && !day.repasFourni && !day.cantine && plus30;
   const soirPossible = dep != null && ret != null && dep <= 18 * 60 && ret >= 21 * 60;
   const soir = soirPossible && !day.soirFourni;
-  const repas = (midi ? 1 : 0) + (soir ? 1 : 0);
+  const ticketDay = S.days.some(x => x.date === day.date && TICKET_KINDS.includes(kindOf(x)));
+  const repas = ticketDay ? 0 : (midi ? 1 : 0) + (soir ? 1 : 0);
   const col = { G: 0, H: 0, I: 0, M: 0 }; let hotel = 0;
   (day.frais || []).forEach(f => { const c = fraisType(f.type)[2]; if (c === 'L') hotel += num(f.montant); else col[c] += num(f.montant); });
   let dec = 0, decEur = 0;
@@ -134,7 +147,7 @@ function calcDay(day) {
   const kmEur = km * tauxKm();
   const repasEur = repas * b.repas;
   const total = kmEur + repasEur + decEur + col.G + col.H + col.I + col.M;
-  return { km, kmEur, plus30, midi, midiPossible, soir, soirPossible, repas, repasEur, dec, decEur, ...col, hotel, total };
+  return { km, kmEur, plus30, midi: midi && !ticketDay, midiPossible, soir: soir && !ticketDay, soirPossible, repas, repasEur, dec, decEur, ...col, hotel, total, ticket: 0, ticketDay };
 }
 function weekKey(iso) { const d = dateObj(iso); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function transportCap(days) {
@@ -149,14 +162,18 @@ function transportCap(days) {
   return reduction;
 }
 function sumDays(days) {
-  const t = { km: 0, kmEur: 0, repas: 0, repasEur: 0, dec: 0, decEur: 0, autres: 0, total: 0, plafond: 0 };
+  const t = { km: 0, kmEur: 0, repas: 0, repasEur: 0, dec: 0, decEur: 0, autres: 0, total: 0, plafond: 0, tickets: 0, nDep: 0 };
   t.plafond = transportCap(days);
-  days.forEach(d => { const c = calcDay(d); t.km += c.km; t.kmEur += c.kmEur; t.repas += c.repas; t.repasEur += c.repasEur; t.dec += c.dec; t.decEur += c.decEur; t.autres += c.G + c.H + c.I + c.M; t.total += c.total; });
+  const ticketDates = new Set();
+  days.forEach(d => { const c = calcDay(d); if (c.ticket) ticketDates.add(d.date); if (kindOf(d) === 'deplacement') t.nDep++; t.km += c.km; t.kmEur += c.kmEur; t.repas += c.repas; t.repasEur += c.repasEur; t.dec += c.dec; t.decEur += c.decEur; t.autres += c.G + c.H + c.I + c.M; t.total += c.total; });
+  t.tickets = ticketDates.size;
   t.autres -= t.plafond; t.total -= t.plafond;
   return t;
 }
-const monthDays = ym => S.days.filter(d => d.date.startsWith(ym)).sort((a, b) => a.date.localeCompare(b.date) || (a.depart || '').localeCompare(b.depart || ''));
-const lieu = d => d.siteId === 'autre' ? (d.arriveeLibre || 'Autre lieu') : (siteById(d.siteId)?.nom || '?');
+const KIND_ORDER = { deplacement: 0, formation: 1, reunion: 2, tt: 3, conge: 4 };
+const monthDays = ym => S.days.filter(d => d.date.startsWith(ym)).sort((a, b) => a.date.localeCompare(b.date) || KIND_ORDER[kindOf(a)] - KIND_ORDER[kindOf(b)] || (a.depart || '').localeCompare(b.depart || ''));
+const lieu = d => { const k = kindOf(d); if (k === 'tt') return 'Domicile'; if (k === 'conge') return 'Congé'; if (k !== 'deplacement') return 'Cristolien'; if (d.siteId === 'autre') return d.arriveeLibre || 'Autre lieu'; const s = siteById(d.siteId); return s ? (s.nom || s.label) : 'Site'; };
+function detect94(adresse) { const m = String(adresse || '').match(/\b(\d{5})\b/); return m ? m[1].startsWith('94') : null; }
 
 /* ===================== Composants communs ===================== */
 const LOGO = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 160 160"><rect width="160" height="160" rx="36" fill="#0C419A"/><path d="M44 46H116L44 114H116" fill="none" stroke="#fff" stroke-width="22" stroke-linejoin="round" stroke-linecap="round"/></svg>';
@@ -191,44 +208,6 @@ function viewInstaller() {
 
 const installBanner = () => !isInstalled() && !installHidden ? `<div class="navcard primary" style="gap:10px"><a href="#/installer" style="color:#fff;flex:1;display:flex;justify-content:space-between;align-items:center;min-height:44px"><span>Installer Zarmig sur ton téléphone</span><span>›</span></a><button class="x" data-act="hideInstall" aria-label="Masquer" style="background:transparent;border-color:rgba(255,255,255,.5);color:#fff">×</button></div>` : '';
 
-/* ===================== Écran : Mon mois ===================== */
-let curMonth = todayISO().slice(0, 7);
-function shiftMonth(n) { const [y, m] = curMonth.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); curMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); }
-
-function viewMois() {
-  const [y, m] = curMonth.split('-').map(Number);
-  const days = monthDays(curMonth); const t = sumDays(days);
-  const alerts = [];
-  days.forEach(d => { const c = calcDay(d); if (c.repas === 0 && !d.repasFourni && !d.cantine && c.midiPossible) alerts.push(`Le ${dateCourt(d.date).toLowerCase()} n'a pas de repas.`); });
-  const sansPhoto = days.reduce((n, d) => n + (d.frais || []).filter(f => !f.photoId).length, 0);
-  if (sansPhoto) alerts.push(`${sansPhoto} frais sans photo de justificatif.`);
-  const plafondNote = t.plafond > 0 ? `<div class="note info">Tes frais de train et métro dépassent le plafond (Navigo Jour ou Navigo Semaine) : l'estimation retire ${eur(t.plafond)}.</div>` : '';
-  const now = new Date(); const lb = S.settings.lastBackup ? new Date(S.settings.lastBackup) : null;
-  const needBackup = S.settings.rappel && S.days.length && ((now.getDate() >= 25 && (!lb || lb.getMonth() !== now.getMonth() || lb.getFullYear() !== now.getFullYear())) || (lb && now - lb > 35 * 86400000));
-  return `
-  ${head(`${cap(MOIS[m - 1])} ${y}`, { over: 'Zarmig', logo: true, right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prev" aria-label="Mois précédent">‹</button><button class="sq" data-act="next" aria-label="Mois suivant">›</button></div>` })}
-  <section class="hero">
-    <div><p style="font-size:13px;opacity:.9">Estimation à percevoir</p><p class="big">${eur(t.total)}</p></div>
-    <div class="grid2">
-      <div class="tile"><p>Kilomètres · ${kmTxt(t.km)}</p><p>${eur(t.kmEur)}</p></div>
-      <div class="tile"><p>Repas · ${t.repas}</p><p>${eur(t.repasEur)}</p></div>
-      <div class="tile"><p>Découchers · ${t.dec}</p><p>${eur(t.decEur)}</p></div>
-      <div class="tile"><p>Autres frais</p><p>${eur(t.autres)}</p></div>
-    </div>
-  </section>
-  ${needBackup ? `<div class="note warn"><strong>Pense à sauvegarder.</strong> <a href="#/reglages">Sauvegarder maintenant ›</a></div>` : ''}
-  ${plafondNote}
-  ${alerts.length ? `<div class="note warn"><strong>Rien oublié ?</strong> ${alerts.map(esc).join(' ')} Vérifie avant ta demande Alienorh.</div>` : ''}
-  <div class="head"><h2 style="font-size:16px">Journées (${days.length})</h2><div style="display:flex;gap:16px"><a href="#/historique" class="link">Historique</a><button class="link" data-act="pointerMois">+ Pointer</button></div></div>
-  <div class="list">
-    ${days.length ? days.map(d => { const c = calcDay(d);
-      const det = [d.enCours ? 'en cours' : '', d.mode === 'voiture' ? kmTxt(c.km) : 'transports', c.repas ? `${c.repas} repas` : (d.repasFourni ? 'repas fourni' : 'sans repas'), c.dec ? 'découcher' : ''].filter(Boolean).join(' · ');
-      return `<button class="item" data-edit="${d.id}"><div style="min-width:0"><p class="t">${esc(dateCourt(d.date))} · ${esc(lieu(d))}</p><p class="d">${esc(det)}</p></div><p class="v">${eur(c.total)}</p></button>`; }).join('')
-      : `<p class="empty">Aucune journée ce mois-ci. Pense à pointer tes déplacements, c'est l'affaire de 10 secondes.</p>`}
-  </div>
-  ${days.length ? `<div class="grid2"><button class="btn ghost" data-act="excel">Tableau Excel</button><button class="btn dark" data-act="pdf">PDF justificatifs</button></div>` : ''}`;
-}
-
 /* ===================== GPS et adresses ===================== */
 const GEO_API = 'https://data.geopf.fr/geocodage';
 function distM(a, b) { const R = 6371000, t = x => x * Math.PI / 180; const dLat = t(b.lat - a.lat), dLng = t(b.lng - a.lng); const h = Math.sin(dLat / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
@@ -241,73 +220,35 @@ function nearestSite(pos) {
 async function geocodeSite(s) {
   try { const j = await fetch(`${GEO_API}/search?q=${encodeURIComponent(s.adresse)}&limit=1`).then(r => r.json()); const f = j.features && j.features[0]; if (f) { s.lng = f.geometry.coordinates[0]; s.lat = f.geometry.coordinates[1]; s.prec = f.properties.type; } } catch {}
 }
-function detect94(adresse) { const m = String(adresse || '').match(/\b(\d{5})\b/); return m ? m[1].startsWith('94') : null; }
-let gpsState = { status: 'idle', site: null, sure: false, at: 0 };
+let gpsState = { status: 'idle', site: null, sure: false, at: 0, atCrist: false };
+const ROUTE_API = 'https://data.geopf.fr/navigation/itineraire';
+async function geocode(q) { const j = await fetch(`${GEO_API}/search?q=${encodeURIComponent(q)}&limit=1`).then(r => r.json()); const f = j.features && j.features[0]; return f ? { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], type: f.properties.type, label: f.properties.label } : null; }
+async function routeKm(a, b) { const u = `${ROUTE_API}?resource=bdtopo-osrm&start=${a.lng},${a.lat}&end=${b.lng},${b.lat}&profile=car&optimization=shortest&distanceUnit=kilometer&getSteps=false&getBbox=false&geometryFormat=polyline`; const j = await fetch(u).then(r => r.json()); return typeof j.distance === 'number' ? Math.round(j.distance * 10) / 10 : null; }
+let distJob = { running: false, done: 0, total: 0, error: false };
+async function computeHomeDistances(force) {
+  const adr = S.settings.adresse.trim(); if (!adr || distJob.running) return;
+  if (!force && S.settings.homeGeo && S.settings.homeGeo.q === adr && S.sites.every(s => s.lat == null || s.kmDomAuto != null) && S.settings.kmDomCrist != null) return;
+  distJob = { running: true, done: 0, total: S.sites.filter(s => s.lat != null).length + 1, error: false }; render();
+  try {
+    const home = await geocode(adr); if (!home) throw new Error('adresse');
+    S.settings.homeGeo = { q: adr, lat: home.lat, lng: home.lng };
+    S.settings.kmDomCrist = await routeKm(home, CRISTOLIEN); distJob.done++;
+    for (const s of S.sites) { if (s.lat == null) continue; try { s.kmDomAuto = await routeKm(home, s); } catch { s.kmDomAuto = null; distJob.error = true; } distJob.done++; if (distJob.done % 4 === 0) render(); }
+    await saveSettings(); await saveSites();
+  } catch { distJob.error = true; }
+  distJob.running = false; render();
+}
 async function runGps(force) {
   if (!S.settings.gps || gpsState.status === 'loading') return;
   if (!force && Date.now() - gpsState.at < 120000) return;
   gpsState = { status: 'loading', site: null, sure: false, at: Date.now() }; render();
-  try { const pos = await getPos(); const n = nearestSite(pos); gpsState = { status: n ? 'found' : 'none', site: n ? n.site.id : null, sure: n ? n.sure : false, at: Date.now() }; }
-  catch (e) { gpsState = { status: e && e.code === 1 ? 'denied' : 'error', site: null, sure: false, at: Date.now() }; }
-  if (route()[0] === 'pointage' && !route()[1]) render();
+  try { const pos = await getPos(); const n = nearestSite(pos); gpsState = { status: n ? 'found' : 'none', site: n ? n.site.id : null, sure: n ? n.sure : false, at: Date.now(), atCrist: distM(pos, CRISTOLIEN) < 350 }; }
+  catch (e) { gpsState = { status: e && e.code === 1 ? 'denied' : 'error', site: null, sure: false, at: Date.now(), atCrist: false }; }
+  if (['pointage', 'formation'].includes(route()[0]) && route()[1] !== 'form') render();
 }
 const nowHM = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const PIN = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
 let pickSite = null;
-function viewPointage() {
-  const today = todayISO(); const dObj = new Date();
-  const dateLong = `${['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'][dObj.getDay()]} ${dObj.getDate()} ${MOIS[dObj.getMonth()]}`;
-  const forgotten = S.days.filter(d => d.enCours && d.date < today).sort((a, b) => a.date.localeCompare(b.date))[0];
-  const cur = S.days.filter(d => d.date === today).sort((a, b) => (b.depart || '').localeCompare(a.depart || ''))[0];
-  const last = [...S.days].sort((a, b) => b.date.localeCompare(a.date))[0];
-  let html = `${head('Pointage', { over: 'Zarmig', logo: true })}
-  <p class="sub" style="margin:0;font-size:15px">${dateLong}</p>
-  ${installBanner()}
-  ${S.settings.habite94 && !S.settings.adresse.trim() ? `<a class="note warn" href="#/reglages" style="display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px"><span><strong>Renseigne ton domicile</strong> pour des km au plus juste.</span><span>›</span></a>` : ''}`;
-  if (forgotten) {
-    html += `<div class="note warn" style="display:flex;flex-direction:column;gap:10px;font-size:15px"><span><strong>Tu as oublié de terminer ${esc(dateCourt(forgotten.date).toLowerCase())}.</strong> À quelle heure es-tu partie ?</span>
-      ${field('Heure de fin', `<input type="time" id="oubliHeure" value="${esc(forgotten.departPrevu || '17:00')}">`)}
-      <button class="btn" data-act="closeForgotten" data-id="${forgotten.id}">Valider</button></div>`;
-  }
-  if (cur && cur.enCours) {
-    const c = calcDay({ ...cur, retour: nowHM() });
-    html += `<section class="card"><div class="rowline"><h2>Journée en cours</h2><span style="font-size:12px;font-weight:600;color:var(--ok);background:var(--ok-bg);padding:4px 10px;border-radius:999px">En cours</span></div>
-      <div class="rowline"><span class="muted">Site</span><span>${esc(lieu(cur))}</span></div>
-      <div class="rowline"><span class="muted">Début</span><span>${esc(cur.depart)}</span></div>
-      <div class="rowline"><span class="muted">Moyen de transport</span><span>${cur.mode === 'voiture' ? 'Voiture · ' + kmTxt(c.km) : 'Transports'}</span></div></section>
-      <button class="btn big" data-act="finishDay" data-id="${cur.id}" style="height:64px;font-size:18px;background:var(--btndark)">Je termine</button>
-      <button class="link" data-edit="${cur.id}" style="align-self:center">Modifier la journée ›</button>
-      <div class="note info">Repas fourni, cantine ou parking à ajouter ? Touche « Modifier la journée ».</div>`;
-  } else if (cur) {
-    const c = calcDay(cur);
-    html += `<div class="note ok" style="font-size:16px"><strong>Journée terminée, bonne soirée !</strong></div>
-      <section class="card"><div class="rowline"><span class="muted">Site</span><span>${esc(lieu(cur))}</span></div>
-      <div class="rowline"><span class="muted">Horaires</span><span>${esc(cur.depart)} – ${esc(cur.retour)}</span></div>
-      <div class="rowline"><span class="muted">Kilomètres</span><span>${cur.mode === 'voiture' ? kmTxt(c.km) + ' · ' + eur(c.kmEur) : 'transports'}</span></div>
-      <div class="rowline"><span class="muted">Repas</span><span>${c.repas ? eur(c.repasEur) : 'aucun'}</span></div>
-      <div class="result ok"><span>Total de la journée</span><strong>${eur(c.total)}</strong></div></section>
-      <button class="link" data-edit="${cur.id}" style="align-self:center">Modifier la journée ›</button>
-      <button class="link" data-act="manual" style="align-self:center">Pointer une autre journée à la main ›</button>`;
-  } else {
-    const sel = pickSite || (gpsState.status === 'found' ? gpsState.site : null) || (last && last.siteId !== 'autre' ? last.siteId : S.sites[0]?.id);
-    const s = siteById(sel);
-    let gpsLine = '';
-    if (!S.settings.gps) gpsLine = '';
-    else if (gpsState.status === 'loading') gpsLine = `<div class="note info" style="display:flex;gap:10px;align-items:center">${PIN}<span>Je cherche où tu es…</span></div>`;
-    else if (gpsState.status === 'found' && !pickSite) gpsLine = `<div class="note info" style="display:flex;gap:10px;align-items:center"><span style="color:var(--blue);display:flex">${PIN}</span><span>${gpsState.sure ? 'Tu es à' : 'Tu sembles être à'} <strong>${esc(siteById(gpsState.site)?.nom)}</strong></span></div>`;
-    else if (gpsState.status === 'none') gpsLine = `<div class="note info" style="display:flex;gap:10px;align-items:center">${PIN}<span>Pas de centre tout près. Choisis le site ci-dessous.</span></div>`;
-    else if (gpsState.status === 'denied') gpsLine = `<p class="srcnote">Position non autorisée : choisis le site ci-dessous.</p>`;
-    html += `${gpsLine}
-      <section class="card"><h2>Prête pour la journée ?</h2>
-      <p style="margin:0;font-size:14px;color:var(--soft);line-height:1.45">Appuie en arrivant : je note l'heure et le site. Tu termineras ce soir.</p>
-      ${field('Site', `<select data-pick="1">${siteOptions(sel)}</select>`)}
-      <button class="btn big" data-act="startDay" data-site="${s ? s.id : ''}" style="height:64px;font-size:18px">Je commence</button></section>
-      ${S.settings.gps && gpsState.status !== 'loading' ? `<button class="link" data-act="regps" style="align-self:center">Relancer la détection</button>` : ''}
-      <button class="link" data-act="manual" style="align-self:center">Pointer une autre journée à la main ›</button>`;
-  }
-  return html;
-}
-
 /* ===================== Écran : Historique ===================== */
 let curYear = new Date().getFullYear();
 function viewHistorique() {
@@ -315,7 +256,7 @@ function viewHistorique() {
   for (let m = 12; m >= 1; m--) { const ym = `${curYear}-${pad(m)}`; const days = monthDays(ym); if (days.length) months.push([ym, m, days, sumDays(days)]); }
   const all = S.days.filter(d => d.date.startsWith(curYear + '-')); const t = sumDays(all);
   return `
-  ${head(`Historique ${curYear}`, { over: 'Mon mois', right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prevY" aria-label="Année précédente">‹</button><button class="sq" data-act="nextY" aria-label="Année suivante">›</button></div>` })}
+  ${head(`Historique ${curYear}`, { back: '#/reglages', right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prevY" aria-label="Année précédente">‹</button><button class="sq" data-act="nextY" aria-label="Année suivante">›</button></div>` })}
   <section class="hero">
     <div><p style="font-size:13px;opacity:.9">Total de l'année (estimation)</p><p class="big">${eur(t.total)}</p></div>
     <div class="grid2"><div class="tile"><p>Kilomètres</p><p>${kmTxt(t.km)}</p></div><div class="tile"><p>Journées</p><p>${all.length}</p></div></div>
@@ -340,12 +281,12 @@ function viewSaisie() {
   const kmBlock = d.mode !== 'voiture' ? `<div class="result off"><span>Transports en commun</span><strong>0 km</strong></div>` :
     d.siteId === 'autre' ? `${field('Distance aller (km)', `<input inputmode="decimal" data-k="kmLibre" value="${esc(d.kmLibre)}" placeholder="ex. 12">`)}
       <div class="result info"><span>Retenu : ${kmTxt(num(d.kmLibre))} × 2</span><strong>${kmTxt(c.km)} · ${eur(c.kmEur)}</strong></div>` :
-    `<div class="rowline"><span class="muted">Créteil B2 → site</span><span>${kmTxt(s.kmB2)}</span></div>
-     ${S.settings.habite94 ? `<div class="rowline"><span class="muted">Domicile → site</span>${s.kmDom != null && s.kmDom !== '' ? `<span>${kmTxt(num(s.kmDom))}</span>` : `<a href="#/site/${s.id}" class="link" style="min-height:0">À renseigner ›</a>`}</div>
-     ${S.settings.adresse.trim() ? `<a class="link" href="${esc(mapsLinks(s).vm)}" target="_blank" rel="noopener" style="min-height:32px;display:flex;align-items:center">Vérifier sur ViaMichelin ›</a><p class="srcnote">Domicile : ${esc(S.settings.adresse)}</p>` : ''}` : ''}
+    `<div class="rowline"><span class="muted">Cristolien → site (liste officielle)</span><span>${kmTxt(s.kmB2)}</span></div>
+     ${S.settings.habite94 ? `<div class="rowline"><span class="muted">Domicile → site (trajet le plus court)</span><span>${kmDomEff(s) != null ? kmTxt(kmDomEff(s)) : (distJob.running ? 'calcul…' : '—')}</span></div>` : ''}
      <div class="result info"><span>Retenu : ${kmTxt(kmAller(d))} × 2</span><strong>${kmTxt(c.km)} · ${eur(c.kmEur)}</strong></div>`;
   return `
   ${head(d._new ? 'Pointer une journée' : 'Modifier la journée', { back: d._new ? '#/pointage' : '#/mois' })}
+  ${d._new ? '' : `<p class="sub" style="margin:0">${esc(dateFR(d.date))}</p>`}
   <section class="card">
     <div class="grid2">
       ${field('Date', `<input type="date" data-k="date" value="${esc(d.date)}">`)}
@@ -394,42 +335,6 @@ function viewSaisie() {
   ${!d._new ? `<button class="btn danger" data-act="delDay">Supprimer la journée</button>` : ''}`;
 }
 
-/* ===================== Écran : Conseil ===================== */
-const cons = { siteId: null, depart: '08:00', retour: '17:00' };
-function viewConseil() {
-  if (!cons.siteId) { const last = [...S.days].sort((a, b) => b.date.localeCompare(a.date))[0]; cons.siteId = last?.siteId !== 'autre' && last?.siteId || S.sites[0]?.id; if (last) { cons.depart = last.depart || cons.depart; cons.retour = last.retour || cons.retour; } }
-  const base = { siteId: cons.siteId, depart: cons.depart, retour: cons.retour, frais: [], decoucher: 'aucun', plus30: null };
-  const v = calcDay({ ...base, mode: 'voiture' }); const t = calcDay({ ...base, mode: 'transports' });
-  const vEur = v.total, tEur = t.total; const diff = v.repas !== t.repas;
-  const winT = tEur > vEur; const s = siteById(cons.siteId);
-  const dep = minutes(cons.depart), ret = minutes(cons.retour);
-  const tips = [];
-  if (ret != null && ret >= 21 * 60) tips.push(['Retour après 21h', `tu as droit au repas du soir (${eur(S.settings.baremes.repas)}).`]);
-  if ((dep != null && dep < 6 * 60) || (ret != null && ret > 22 * 60)) tips.push(['Départ avant 6h ou retour après 22h', 'tu peux partir la veille ou rentrer le lendemain, avec repas et nuit remboursés.']);
-  tips.push(["Nuit à l'hôtel ?", `garde la facture : remboursée jusqu'à ${eur(S.settings.baremes.plafond.petite)} (94) au lieu du forfait de ${eur(S.settings.baremes.forfait)}.`]);
-  tips.push(['Plusieurs jours de suite ?', 'un Navigo semaine peut être plus intéressant que des tickets.']);
-  return `
-  ${head('Je pars où ?', { sub: "Conseil seulement : rien n'est enregistré." })}
-  ${field('Site', `<select data-c="siteId">${siteOptions(cons.siteId)}</select>`)}
-  <div class="grid2">
-    ${field('Départ', `<input type="time" data-c="depart" value="${esc(cons.depart)}">`)}
-    ${field('Retour', `<input type="time" data-c="retour" value="${esc(cons.retour)}">`)}
-  </div>
-  <div class="grid2">
-    <div class="card cmp ${diff && !winT ? 'win' : ''}"><p style="font-size:15px;font-weight:600">Voiture</p>
-      <p class="s">${kmTxt(kmAller(base))} × 2 = ${kmTxt(v.km)}<br>${v.repas ? 'Repas dû' : (v.midiPossible ? 'Trajet &lt; 30 min : pas de repas' : 'Pas de repas (horaires)')}</p><p class="amt">${eur(vEur)}</p></div>
-    <div class="card cmp ${diff && winT ? 'win' : ''}"><p style="font-size:15px;font-weight:600">Transports</p>
-      <p class="s">${t.plus30 ? 'Plus de 30 min aller-retour' : 'Moins de 30 min'}<br>${t.repas ? 'Repas dû' : 'Pas de repas'}${S.settings.navigo ? '' : ' + ticket'}</p><p class="amt">${eur(tEur)}</p></div>
-  </div>
-  ${diff ? `<div class="note ok"><p style="margin:0;font-size:15px;font-weight:700">Le plus avantageux : ${winT ? 'transports' : 'voiture'}</p><p style="margin:4px 0 0">+ ${eur(Math.abs(tEur - vEur))} par rapport ${winT ? 'à la voiture' : 'aux transports'}</p></div>
-    ${winT ? `<p class="sub" style="margin:0">Astuce : garde ton ticket ou ton historique Navigo au cas où on te le demande.</p>` : ''}`
-    : `<div class="note info">Ici le repas est le même dans les deux cas : la voiture rapporte ${eur(v.kmEur)} de km en plus.</div>`}
-  <p class="sub" style="margin:0">Durées de trajet estimées d'après la distance.</p>
-  <h2 style="font-size:16px;margin-top:4px">Autres conseils</h2>
-  <div class="list">${tips.map(([a, b]) => `<div class="card" style="font-size:14px;line-height:1.45;display:block"><strong>${esc(a)} :</strong> ${esc(b)}</div>`).join('')}</div>
-  <a class="navcard primary" href="#/droits"><span>Tous mes droits (règles et montants)</span><span>›</span></a>`;
-}
-
 /* ===================== Écran : Mes droits ===================== */
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 document.addEventListener('input', e => {
@@ -444,7 +349,7 @@ function viewDroits() {
   const P15 = ['https://jurilettres.ucanss.fr/textes_conventionnels/PA_23_juillet_2015_frais_de_deplacement/PA_23_juillet_2015_frais_de_deplacement.pdf', 'protocole UCANSS'];
   const CAISSE = 'Source : formulaire et liste des distances de ta caisse';
   const items = [
-    ['voiture essence kilometre km distance domicile b2 cv taux', 'Kilomètres · taux Créteil B2', `${eur(b.b2[0]).replace(' €', '')} / ${eur(b.b2[1])}`, 'Distance retenue : la plus courte entre Créteil B2 → site et domicile → site, × 2 (aller-retour).\nHors Val-de-Marne : toujours depuis B2.\nTaux : 5 CV et moins / 6 CV et plus.', [U26], CAISSE],
+    ['voiture essence kilometre km distance domicile b2 cv taux', 'Kilomètres · taux Cristolien', `${eur(b.b2[0]).replace(' €', '')} / ${eur(b.b2[1])}`, 'Distance retenue : la plus courte entre Cristolien → site et domicile → site, × 2 (aller-retour).\nHors Val-de-Marne : toujours depuis Cristolien.\nTaux : 5 CV et moins / 6 CV et plus.', [U26], CAISSE],
     ['manger dejeuner midi cantine panier restaurant', 'Repas de midi', eur(b.repas), "Dû si tu ne peux rentrer ni au travail ni chez toi entre 11h et 14h.\nEntre sites de ta caisse : seulement sans cantine ni repas fourni, et trajet de plus de 30 min aller-retour.", [P15, U26]],
     ['diner soir manger panier restaurant', 'Repas du soir', eur(b.repas), 'Dû si tu ne peux pas être rentrée entre 18h et 21h.', [P15, U26]],
     ['hotel nuit dormir nuitee facture forfait', 'Découcher', `jusqu'à ${eur(b.plafond.paris)}`, `Si tu ne peux pas rentrer chez toi entre 0h et 5h.\nAvec facture : Paris ${eur(b.plafond.paris)} · 92-93-94 ${eur(b.plafond.petite)} · ailleurs ${eur(b.plafond.autre)}.\nSans facture : forfait ${eur(b.forfait)}.`, [P15, U26]],
@@ -454,7 +359,7 @@ function viewDroits() {
     ['alienorh demande oubli vehicule periode mois tableau', 'Demande Alienorh', '', "Une seule demande par période (un mois civil maximum) : impossible d'ajouter un oubli ensuite.\nUn véhicule différent = une demande séparée.\nMatin + après-midi le même jour = une seule demande, sans ce tableau.", [], CAISSE],
   ];
   return `
-  ${head('Mes droits', { back: '#/conseil', sub: `Règles des frais de déplacement, protocole UCANSS · montants ${b.annee}` })}
+  ${head('Mes droits', { back: '#/reglages', sub: `Règles des frais de déplacement, protocole UCANSS · montants ${b.annee}` })}
   <label class="field"><input type="search" id="qDroits" placeholder="Rechercher : repas, hôtel, Navigo…" aria-label="Rechercher dans mes droits" autocomplete="off"></label>
   <p class="empty hidden" id="noDroits">Aucun résultat. Essaie un autre mot.</p>
   ${items.map(([k, t, a, x, links = [], caisse = '']) => `<section class="card" style="gap:6px" data-search="${esc(norm(k + ' ' + t + ' ' + a + ' ' + x))}"><div class="rowline" style="align-items:baseline"><h2>${esc(t)}</h2><span style="font-size:13px;font-weight:600;color:var(--blue);white-space:nowrap">${esc(a)}</span></div>
@@ -463,34 +368,273 @@ function viewDroits() {
   <p class="sub" style="margin:0">Montants revalorisés chaque 1er janvier. En cas de doute, la règle de ta caisse et ton service du personnel font foi.</p>`;
 }
 
-/* ===================== Écran : Réglages ===================== */
+/* ===================== Écran : Sites ===================== */
+function viewSites() {
+  return `
+  ${head('Sites et distances', { back: '#/reglages', sub: 'Cristolien → site : liste du service du personnel (trajet simple). Domicile → site : calcul automatique, trajet le plus court.' })}
+  ${distStatus()}
+  <div class="list">${S.sites.map(s => `<a class="item" href="#/site/${s.id}"><div style="min-width:0"><p class="t">${esc(s.nom || s.label)}${s.sure ? '' : ' <span class="tag">· adresse à vérifier</span>'}</p>
+    <p class="d">Cristolien : ${kmTxt(s.kmB2)}${S.settings.habite94 ? ` · domicile : ${kmDomEff(s) != null ? kmTxt(kmDomEff(s)) + (s.kmDom != null && s.kmDom !== '' ? ' (modifié)' : '') : '—'}` : ''}</p></div><span class="muted" style="font-size:18px">›</span></a>`).join('')}</div>
+  <button class="btn ghost" data-act="addSite">+ Ajouter un site</button>`;
+}
+function distStatus() {
+  if (!S.settings.adresse.trim()) return `<div class="note warn">Renseigne ton adresse dans Réglages pour calculer les distances depuis chez toi.</div>`;
+  if (distJob.running) return `<div class="note info">Calcul des distances depuis chez toi… ${distJob.done}/${distJob.total}</div>`;
+  const n = S.sites.filter(s => s.kmDomAuto != null).length;
+  return `<div class="result ${distJob.error ? 'off' : 'ok'}"><span>${distJob.error ? 'Certaines distances n\'ont pas pu être calculées' : 'Distances depuis chez toi calculées'}</span><strong>${n}/${S.sites.length}</strong></div>
+    <button class="link" data-act="recalcDist" style="align-self:flex-start">Recalculer</button>`;
+}
+function viewSite(id) {
+  const s = siteById(id); if (!s) return viewSites();
+  return `
+  ${head(s.nom || s.label, { back: '#/sites' })}
+  <section class="card">
+    ${field('Nom affiché', `<input data-site="nom" value="${esc(s.nom)}">`)}
+    ${field('Nom dans le tableau Excel', `<input data-site="label" value="${esc(s.label)}">`)}
+    ${field('Adresse', `<input data-site="adresse" value="${esc(s.adresse)}">`)}
+    ${check('sure', 'Adresse vérifiée', s.sure)}
+    ${field('Cristolien → site (km, trajet simple, liste officielle)', `<input data-site="kmB2" inputmode="decimal" value="${s.kmB2}">`)}
+  </section>
+  ${S.settings.habite94 ? `<section class="card">
+    <h2>Depuis mon domicile</h2>
+    <div class="rowline"><span class="muted">Calcul automatique (trajet le plus court)</span><span>${s.kmDomAuto != null ? kmTxt(s.kmDomAuto) : '—'}</span></div>
+    ${field('Corriger à la main (km, trajet simple)', `<input data-site="kmDom" inputmode="decimal" value="${esc(s.kmDom ?? '')}" placeholder="laisser vide = calcul auto">`)}
+  </section>` : `<div class="note info">Tu habites hors du Val-de-Marne : la distance part toujours de Cristolien.</div>`}
+  ${s.id.startsWith('u') ? `<button class="btn danger" data-act="delSite" data-id="${s.id}">Supprimer ce site</button>` : ''}`;
+}
+/* ===================== Jours fériés ===================== */
+function feries(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  const easter = new Date(y, month - 1, day);
+  const plus = n => { const x = new Date(easter); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
+  return new Set([`${y}-01-01`, plus(1), `${y}-05-01`, `${y}-05-08`, plus(39), plus(50), `${y}-07-14`, `${y}-08-15`, `${y}-11-01`, `${y}-11-11`, `${y}-12-25`]);
+}
+function workingDays(ym) {
+  const [y, m] = ym.split('-').map(Number); const F = feries(y); const out = [];
+  for (let d = 1; d <= 31; d++) { const dt = new Date(y, m - 1, d); if (dt.getMonth() !== m - 1) break; const iso = `${ym}-${pad(d)}`; const wd = dt.getDay(); if (wd >= 1 && wd <= 5) out.push({ iso, d, wd, ferie: F.has(iso) }); }
+  return out;
+}
+const dayEntries = iso => S.days.filter(x => x.date === iso);
+const dateLongFR = iso => { const d = dateObj(iso); return `${['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'][d.getDay()]} ${d.getDate()} ${MOIS[d.getMonth()]}`; };
+const KIND_COLOR = { deplacement: ['var(--brand)', '#fff'], tt: ['#6D4AC9', '#fff'], formation: ['#0E8A7E', '#fff'], reunion: ['#B45309', '#fff'], conge: ['var(--seg)', 'var(--muted)'] };
+const homeCommune = () => { const m = S.settings.adresse.match(/\b\d{5}\s+(.+)$/); return m ? m[1].trim().toUpperCase() : 'DOMICILE'; };
+
+/* ===================== Bienvenue (1re ouverture) ===================== */
+function viewBienvenue() {
+  const st = S.settings;
+  return `
+  <div class="head"><div class="l">${LOGO.replace('width="18" height="18"', 'width="40" height="40"')}<span style="font-size:20px;font-weight:700;color:var(--h1)">Zarmig</span></div></div>
+  <div><h1 style="font-size:26px">Bonjour ! Une minute et c'est prêt.</h1><p class="sub" style="font-size:15px">Le reste, je le calcule pour toi.</p></div>
+  <section class="card">
+    <div class="grid2">${field('Nom', `<input data-s="nom" value="${esc(st.nom)}" autocomplete="family-name">`)}${field('Prénom', `<input data-s="prenom" value="${esc(st.prenom)}" autocomplete="given-name">`)}</div>
+    ${field("N° d'agent", `<input data-s="agent" inputmode="numeric" value="${esc(st.agent)}">`)}
+    ${field('Adresse du domicile', `<input data-s="adresse" value="${esc(st.adresse)}" autocomplete="street-address" placeholder="n°, rue, code postal, ville">`)}
+    <button class="btn dashed" data-act="locateHome">${PIN}Utiliser ma position</button>
+    ${home94Line()}
+    <div class="field">Voiture (carte grise, case P.6)${seg('cv', [['5', '5 CV et moins'], ['6', '6 CV et plus']], String(st.cv))}</div>
+  </section>
+  <div style="margin-top:auto;display:flex;flex-direction:column;gap:6px;padding-top:16px">
+    <button class="btn big" data-act="welcomeDone">C'est parti</button>
+    <button class="link" data-act="welcomeSkip" style="align-self:center">Je ferai ça plus tard</button>
+  </div>`;
+}
+function home94Line() {
+  const st = S.settings; if (!st.adresse.trim()) return '';
+  const h = detect94(st.adresse);
+  if (h == null) return `<p class="srcnote">Ajoute le code postal pour que je sache si tu es dans le 94.</p>`;
+  return h ? `<div class="result ok"><span>Val-de-Marne détecté</span><strong>domicile ou Cristolien</strong></div>` : `<div class="result info"><span>Hors Val-de-Marne</span><strong>départ Cristolien</strong></div>`;
+}
+
+/* ===================== Aujourd'hui ===================== */
+const bigBtn = (txt, sub, act, extra = '', dark = false) => `<button class="btn" data-act="${act}" ${extra} style="height:150px;border-radius:28px;flex-direction:column;gap:6px;font-size:26px;font-weight:700;${dark ? 'background:var(--btndark)' : ''}">${txt}<span style="font-size:14px;font-weight:500;opacity:.85">${sub}</span></button>`;
+const chipBtn = (txt, act, extra = '', on = false) => `<button class="btn ghost" data-act="${act}" ${extra} style="flex:1;height:52px;border-radius:16px;font-size:15px;${on ? 'background:var(--tint);' : 'border-color:var(--field);color:var(--ink);'}">${txt}</button>`;
+function viewPointage() {
+  const today = todayISO();
+  const forgotten = S.days.filter(d => d.enCours && d.date < today).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const entries = dayEntries(today);
+  const dep = entries.filter(d => kindOf(d) === 'deplacement');
+  const cur = dep.find(d => d.enCours);
+  const others = entries.filter(d => kindOf(d) !== 'deplacement');
+  const last = [...S.days].filter(d => kindOf(d) === 'deplacement').sort((a, b) => b.date.localeCompare(a.date))[0];
+  let html = `${head("Aujourd'hui", { over: 'Zarmig', logo: true })}
+  <p class="sub" style="margin:-8px 0 0;font-size:15px">${dateLongFR(today)}</p>
+  ${installBanner()}
+  ${!S.settings.nom ? `<a class="note warn" href="#/bienvenue" style="display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px"><span><strong>Termine ta configuration</strong> (1 minute).</span><span>›</span></a>` : ''}`;
+  if (forgotten) {
+    html += `<div class="note warn" style="display:flex;flex-direction:column;gap:10px;font-size:15px"><span><strong>Tu as oublié de terminer ${esc(dateCourt(forgotten.date).toLowerCase())}.</strong> À quelle heure es-tu partie ?</span>
+      ${field('Heure de fin', `<input type="time" id="oubliHeure" value="${esc(forgotten.departPrevu || '17:00')}">`)}
+      <button class="btn" data-act="closeForgotten" data-id="${forgotten.id}">Valider</button></div>`;
+  }
+  const chips = `<div style="display:flex;gap:8px">${chipBtn('Télétravail', 'quickKind', 'data-kind="tt"')}${chipBtn('Formation', 'openFormation', 'data-kind="formation"')}${chipBtn('Réunion', 'openFormation', 'data-kind="reunion"')}</div>`;
+  if (cur) {
+    html += `<div class="rowline" style="font-size:15px;justify-content:flex-start;gap:8px"><span style="color:var(--blue);display:flex">${PIN}</span><span>${esc(lieu(cur))} · depuis ${esc(cur.depart)}</span></div>
+      ${bigBtn('Je termine', 'Appuie en partant', 'finishDay', `data-id="${cur.id}"`, true)}
+      <div style="display:flex;gap:8px">${chipBtn('Repas fourni', 'toggleFourni', `data-id="${cur.id}"`, cur.repasFourni)}${chipBtn('+ Ticket', 'addTicket', `data-id="${cur.id}"`)}${chipBtn('Transports', 'toggleMode', `data-id="${cur.id}"`, cur.mode === 'transports')}</div>
+      <p class="sub" style="margin:0;text-align:center">Réunion ou formation cet après-midi ? <button class="link" data-act="openFormation" data-kind="reunion" style="min-height:0">Réunion</button> · <button class="link" data-act="openFormation" data-kind="formation" style="min-height:0">Formation</button></p>`;
+  } else if (entries.length) {
+    const total = entries.reduce((a, d) => a + calcDay(d).total, 0);
+    html += `<div class="note ok" style="font-size:16px"><strong>Journée enregistrée, bonne soirée !</strong></div>
+      <section class="card" style="gap:8px">${entries.map(d => { const c = calcDay(d); const k = kindOf(d);
+        const det = k === 'deplacement' ? `${esc(d.depart)}–${esc(d.retour)} · ${d.mode === 'voiture' ? kmTxt(c.km) : 'transports'}${c.repas ? ' · panier' : ''}` : k === 'tt' ? 'ticket resto' : `${c.km ? kmTxt(c.km) + ' · ' : ''}ticket resto`;
+        return `<button class="item" data-open="${d.id}" style="box-shadow:none"><div><p class="t">${KINDS[k]} · ${esc(lieu(d))}</p><p class="d">${det}</p></div><p class="v">${c.total ? eur(c.total) : ''} ›</p></button>`; }).join('')}
+      <div class="result ok"><span>Total du jour</span><strong>${eur(total)}</strong></div></section>
+      ${dep.length && !others.length ? `<p class="sub" style="margin:0;text-align:center">Réunion ou formation aujourd'hui ? <button class="link" data-act="openFormation" data-kind="reunion" style="min-height:0">Réunion</button> · <button class="link" data-act="openFormation" data-kind="formation" style="min-height:0">Formation</button></p>` : ''}`;
+  } else {
+    const sel = pickSite || (gpsState.status === 'found' ? gpsState.site : null) || (last && last.siteId !== 'autre' ? last.siteId : S.sites[0]?.id);
+    const s = siteById(sel);
+    let gpsLine = '';
+    if (S.settings.gps) {
+      if (gpsState.status === 'loading') gpsLine = `<span>Je cherche où tu es…</span>`;
+      else if (gpsState.status === 'denied') gpsLine = `<span>Position refusée. <button class="link" data-act="gpsHelp" style="min-height:0">Comment l'autoriser ?</button></span>`;
+      else if (gpsState.status === 'none') gpsLine = `<span>Pas de centre tout près.</span>`;
+    }
+    html += `<div style="display:flex;align-items:center;gap:8px;font-size:15px"><span style="color:var(--blue);display:flex">${PIN}</span>
+        <select data-pick="1" aria-label="Site" style="flex:1;border:0;background:transparent;font:600 15px var(--font);color:var(--ink);padding:6px 0">${siteOptions(sel)}</select></div>
+      ${gpsLine ? `<p class="srcnote" style="margin-top:-8px">${gpsLine}</p>` : (gpsState.status === 'found' && !pickSite && !gpsState.sure ? `<p class="srcnote" style="margin-top:-8px">Tu sembles être ici. Vérifie le site.</p>` : '')}
+      ${bigBtn('Je commence', 'Déplacement · km + panier', 'startDay', `data-site="${s ? s.id : ''}"`)}
+      <p class="sub" style="margin:0;text-align:center">Ou aujourd'hui c'est :</p>
+      ${chips}`;
+  }
+  html += `<button class="link" data-act="manual" style="align-self:center">Ajouter un jour passé</button>`;
+  return html;
+}
+
+/* ===================== Formation / Réunion ===================== */
+let fo = null;
+function viewFormation(kind, date) {
+  const iso = date || todayISO();
+  if (!fo || fo.kind !== kind || fo.date !== iso) {
+    const depToday = dayEntries(iso).find(d => kindOf(d) === 'deplacement' && d.siteId !== 'autre');
+    const wd = dateObj(iso).getDay();
+    fo = { kind, date: iso, half: kind === 'reunion' && wd === 3 ? 'apm' : (depToday ? 'apm' : 'journee'),
+      from: gpsState.atCrist ? 'surplace' : depToday ? 'site' : 'domicile', fromSite: depToday?.siteId || S.sites[0]?.id };
+  }
+  const km = kmFormation(fo); const radio = (v, label, sub) => `<button class="item" data-act="foFrom" data-v="${v}" style="${fo.from === v ? 'border:2px solid var(--brand);background:var(--tint2);' : ''}"><span style="font-size:15px">${label}</span><span class="muted" style="font-size:13px">${sub}</span></button>`;
+  return `
+  ${head(KINDS[kind], { back: date ? '#/jour/' + iso : '#/pointage', sub: `${dateLongFR(iso)} · à Cristolien` })}
+  <section class="card"><h2>Quand ?</h2>${seg('half', [['matin', 'Matin'], ['apm', 'Après-midi'], ['journee', 'Journée']], fo.half)}</section>
+  <section class="card" style="gap:8px"><h2>Tu pars d'où ?</h2>
+    ${radio('domicile', 'Domicile', S.settings.kmDomCrist != null ? kmTxt(S.settings.kmDomCrist) : (S.settings.adresse ? 'calcul…' : 'adresse ?'))}
+    ${radio('site', 'Un site', fo.from === 'site' ? kmTxt(siteById(fo.fromSite)?.kmB2 || 0) : '')}
+    ${fo.from === 'site' ? field('Site de départ', `<select data-fo="fromSite">${siteOptions(fo.fromSite)}</select>`) : ''}
+    ${radio('surplace', 'Déjà sur place à Cristolien', '0 km')}
+  </section>
+  <div class="result info"><span>Retenu : ${kmTxt(km)} × 2</span><strong>${kmTxt(km * 2)} · ${eur(km * 2 * tauxKm())}</strong></div>
+  <p class="sub" style="margin:0">Pas de panier ce jour-là (ticket resto).</p>
+  <button class="btn big" data-act="saveFormation" style="margin-top:auto">Valider</button>`;
+}
+
+/* ===================== Une journée (depuis le calendrier) ===================== */
+function viewJour(iso) {
+  const entries = dayEntries(iso);
+  return `
+  ${head(dateLongFR(iso), { back: '#/mois' })}
+  ${entries.length ? `<section class="card" style="gap:8px">${entries.map(d => { const c = calcDay(d); const k = kindOf(d);
+    return `<div class="rowline" style="font-size:15px"><button class="link" data-open="${d.id}" style="min-height:40px;color:var(--ink);font-weight:600">${KINDS[k]} · ${esc(lieu(d))}${d.enCours ? ' (en cours)' : ''} ›</button><span>${c.total ? eur(c.total) : (c.ticket ? 'ticket' : '')}</span></div>`; }).join('')}
+    <div style="display:flex;gap:8px">${entries.map(d => `<button class="btn danger" data-act="delEntry" data-id="${d.id}" style="height:40px;font-size:13px">Supprimer ${KINDS[kindOf(d)].toLowerCase()}</button>`).join('')}</div></section>` : `<p class="sub" style="margin:0">Rien de pointé ce jour-là.</p>`}
+  <h2 style="font-size:16px">Ajouter</h2>
+  <div class="grid2">
+    <button class="btn" data-act="dayDep" data-date="${iso}">Déplacement</button>
+    <button class="btn ghost" data-act="quickKind" data-kind="tt" data-date="${iso}">Télétravail</button>
+    <button class="btn ghost" data-act="openFormation" data-kind="formation" data-date="${iso}">Formation</button>
+    <button class="btn ghost" data-act="openFormation" data-kind="reunion" data-date="${iso}">Réunion</button>
+    <button class="btn ghost" data-act="quickKind" data-kind="conge" data-date="${iso}" style="grid-column:1/3">Congé</button>
+  </div>`;
+}
+
+/* ===================== Mon mois ===================== */
+let curMonth = todayISO().slice(0, 7);
+function shiftMonth(n) { const [y, m] = curMonth.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); curMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); }
+function viewMois() {
+  const [y, m] = curMonth.split('-').map(Number);
+  const days = monthDays(curMonth); const t = sumDays(days);
+  const wdays = workingDays(curMonth); const ouvres = wdays.filter(w => !w.ferie).length;
+  const worked = new Set(days.filter(d => kindOf(d) !== 'conge').map(d => d.date)).size;
+  const today = todayISO();
+  const firstUse = S.days.reduce((mn, d) => d.date < mn ? d.date : mn, today);
+  const next = MOIS[m % 12];
+  const lead = wdays.length ? wdays[0].wd - 1 : 0;
+  const cells = '<div></div>'.repeat(lead) + wdays.map(w => {
+    const es = dayEntries(w.iso); const k = es.length ? (es.find(x => x.enCours) ? 'encours' : kindOf(es.find(x => kindOf(x) === 'deplacement') || es[0])) : null;
+    const extra = es.length > 1 ? '+' : '';
+    let bg = 'var(--card)', fg = 'var(--ink)', bd = '1px solid var(--line)', lab = '';
+    if (w.ferie) { bg = 'var(--seg)'; fg = 'var(--muted)'; bd = '1px solid transparent'; lab = 'férié'; }
+    else if (k === 'encours') { bg = 'var(--ok-bg)'; fg = 'var(--ok)'; bd = '1px solid transparent'; lab = 'en cours'; }
+    else if (k) { [bg, fg] = KIND_COLOR[k]; bd = '1px solid transparent'; lab = { deplacement: '', tt: 'TT', formation: 'form.', reunion: 'réun.', conge: 'congé' }[k] + extra; }
+    else if (w.iso < today && w.iso >= firstUse) { bg = 'var(--warn-bg)'; fg = 'var(--warn)'; bd = '1px solid var(--warn-line)'; lab = '?'; }
+    return `<button data-day="${w.iso}" aria-label="${dateLongFR(w.iso)}" style="height:46px;border-radius:10px;background:${bg};color:${fg};border:${bd};display:flex;flex-direction:column;align-items:center;justify-content:center;font:600 15px var(--font);line-height:1.1;cursor:pointer;padding:0">${w.d}${lab ? `<span style="font-size:9px;font-weight:500">${lab}</span>` : ''}</button>`;
+  }).join('');
+  const dot = (c, txt) => `<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:3px;background:${c}"></span>${txt}</span>`;
+  const now = new Date(); const lb = S.settings.lastBackup ? new Date(S.settings.lastBackup) : null;
+  const needBackup = S.settings.rappel && S.days.length && ((now.getDate() >= 25 && (!lb || lb.getMonth() !== now.getMonth() || lb.getFullYear() !== now.getFullYear())) || (lb && now - lb > 35 * 86400000));
+  const missing = wdays.filter(w => !w.ferie && w.iso < today && w.iso >= firstUse && !dayEntries(w.iso).length).length;
+  return `
+  ${head(`${cap(MOIS[m - 1])} ${y}`, { over: 'Mon mois', right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prev" aria-label="Mois précédent">‹</button><button class="sq" data-act="next" aria-label="Mois suivant">›</button></div>` })}
+  <p class="sub" style="margin:-8px 0 0;font-size:15px">${worked} jour${worked > 1 ? 's' : ''} travaillé${worked > 1 ? 's' : ''} sur ${ouvres} jours ouvrés</p>
+  <section class="hero" style="gap:12px">
+    <div><p style="font-size:14px">Tu vas toucher environ</p><p class="big">${eur(t.total)}</p><p style="font-size:14px;opacity:.9;margin-top:2px">${t.nDep} déplacement${t.nDep > 1 ? 's' : ''} · ${kmTxt(t.km)} · ${t.repas} panier${t.repas > 1 ? 's' : ''}</p></div>
+    <div class="tile" style="display:flex;justify-content:space-between;align-items:center"><p style="font-size:14px">Tickets resto à recevoir en ${next}</p><p style="font-size:20px">${t.tickets}</p></div>
+  </section>
+  ${needBackup ? `<div class="note warn"><strong>Pense à sauvegarder.</strong> <a href="#/sauvegarde">Sauvegarder maintenant ›</a></div>` : ''}
+  ${missing ? `<div class="note warn"><strong>Rien oublié ?</strong> ${missing} jour${missing > 1 ? 's' : ''} passé${missing > 1 ? 's' : ''} sans pointage (en orange).</div>` : ''}
+  ${t.plafond > 0 ? `<div class="note info">Tes frais de train et métro dépassent le plafond Navigo : l'estimation retire ${eur(t.plafond)}.</div>` : ''}
+  <section class="card" style="gap:8px">
+    <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px">${['L', 'M', 'M', 'J', 'V'].map(x => `<div style="text-align:center;font-size:12px;color:var(--muted)">${x}</div>`).join('')}${cells}</div>
+    <div style="display:flex;gap:10px;font-size:12px;color:var(--muted);flex-wrap:wrap">${dot('var(--brand)', 'déplacement')}${dot('#6D4AC9', 'télétravail')}${dot('#0E8A7E', 'formation')}${dot('#B45309', 'réunion')}${dot('var(--seg)', 'congé / férié')}</div>
+  </section>
+  <p class="sub" style="margin:0">Touche un jour pour le voir, le modifier ou l'ajouter.</p>
+  <button class="btn big" data-act="download" style="margin-top:auto">Télécharger</button>
+  <p class="srcnote" style="text-align:center">Tableau Excel du mois + récapitulatif PDF (avec les justificatifs s'il y en a).</p>`;
+}
+
+/* ===================== Réglages ===================== */
 function viewReglages() {
-  const st = S.settings, b = st.baremes;
-  const lb = st.lastBackup ? dateFR(st.lastBackup.slice(0, 10)) : 'jamais';
+  const st = S.settings;
+  const row = (href, txt) => `<a href="${href}" style="display:flex;justify-content:space-between;align-items:center;padding:14px;font-size:15px;color:var(--ink);border-top:1px solid var(--line);min-height:48px;box-sizing:border-box"><span>${txt}</span><span class="muted">›</span></a>`;
   return `
   ${head('Réglages')}
   <section class="card">
     <h2>Moi</h2>
     <div class="grid2">${field('Nom', `<input data-s="nom" value="${esc(st.nom)}" autocomplete="family-name">`)}${field('Prénom', `<input data-s="prenom" value="${esc(st.prenom)}" autocomplete="given-name">`)}</div>
+    ${field("N° d'agent", `<input data-s="agent" inputmode="numeric" value="${esc(st.agent)}">`)}
     ${field('Adresse du domicile', `<input data-s="adresse" value="${esc(st.adresse)}" autocomplete="street-address" placeholder="n°, rue, code postal, ville">`)}
     <button class="btn dashed" data-act="locateHome">${PIN}Utiliser ma position</button>
-    ${(() => { const h = detect94(st.adresse); return !st.adresse.trim() ? '' : h == null ? `<p class="srcnote">Ajoute le code postal pour que je sache si tu es dans le 94.</p>` : h ? `<div class="result ok"><span>Val-de-Marne détecté</span><strong>domicile ou B2</strong></div>` : `<div class="result info"><span>Hors Val-de-Marne</span><strong>départ Créteil B2</strong></div>`; })()}
-    ${st.habite94 && st.adresse.trim() ? `<a class="link" href="#/sites" style="display:flex;align-items:center">Distances domicile → sites (${S.sites.filter(x => x.kmDom != null && x.kmDom !== '').length}/${S.sites.length} renseignées) ›</a>` : ''}
+    ${home94Line()}
+    ${st.adresse.trim() && st.habite94 ? distStatus() : ''}
+    <div class="field">Voiture${seg('cv', [['5', '5 CV et moins'], ['6', '6 CV et plus']], String(st.cv))}</div>
   </section>
+  <section class="card" style="padding:0;gap:0;overflow:hidden"><p style="margin:0;padding:14px 14px 6px;font-size:13px;color:var(--muted);font-weight:600">Plus</p>
+    ${row('#/droits', 'Mes droits')}${row('#/historique', "Historique de l'année")}${row('#/sauvegarde', 'Sauvegarder / restaurer')}${row('#/sites', 'Sites et distances')}${row('#/installer', 'Installer sur un autre téléphone')}${row('#/avance', 'Avancé (barèmes, taux, GPS, apparence)')}
+  </section>`;
+}
+function viewSauvegarde() {
+  const st = S.settings; const lb = st.lastBackup ? dateFR(st.lastBackup.slice(0, 10)) : 'jamais';
+  return `
+  ${head('Sauvegarde', { back: '#/reglages', sub: 'Un fichier avec tes journées, réglages et photos, à ranger dans Fichiers, iCloud ou Google Drive.' })}
   <section class="card">
-    <h2>Profil</h2>
-    ${field("N° d'agent", `<input data-s="agent" inputmode="numeric" value="${esc(st.agent)}">`)}
-    <div class="field">Puissance de la voiture${seg('cv', [['5', '5 CV et moins'], ['6', '6 CV et plus']], String(st.cv))}</div>
-    <div class="field">Taux kilométrique appliqué${seg('taux', [['b2', 'Créteil B2'], ['plein', 'Plein']], st.taux)}</div>
+    <div class="grid2"><button class="btn" data-act="backup">Sauvegarder</button><button class="btn ghost" data-act="restore">Restaurer</button></div>
+    <p class="srcnote">Dernière sauvegarde : ${esc(lb)}</p>
+    ${check('rappel', 'Rappel en fin de mois', st.rappel, 'between')}
+  </section>`;
+}
+function viewAvance() {
+  const st = S.settings, b = st.baremes;
+  return `
+  ${head('Avancé', { back: '#/reglages' })}
+  <section class="card">
+    <div class="field">Taux kilométrique${seg('taux', [['b2', 'Cristolien'], ['plein', 'Plein']], st.taux)}</div>
     ${check('navigo', "J'ai déjà un abonnement Navigo", st.navigo, 'between')}
     ${check('gps', 'Reconnaître le site par GPS', st.gps, 'between')}
+    <div class="field">Apparence${seg('theme', [['auto', 'Auto'], ['jour', 'Jour'], ['nuit', 'Nuit']], st.theme || 'auto')}</div>
   </section>
   <section class="card" style="gap:8px">
     <div class="rowline"><h2>Barèmes ${esc(b.annee)}</h2><button class="link" data-act="editBaremes">${window._editB ? 'Terminer' : 'Modifier'}</button></div>
     ${window._editB ? `
       ${field('Année', `<input data-b="annee" inputmode="numeric" value="${b.annee}">`)}
       ${field('Repas (€)', `<input data-b="repas" inputmode="decimal" value="${b.repas}">`)}
-      <div class="grid2">${field('Km B2 ≤ 5 CV', `<input data-b="b2.0" inputmode="decimal" value="${b.b2[0]}">`)}${field('Km B2 6 CV +', `<input data-b="b2.1" inputmode="decimal" value="${b.b2[1]}">`)}</div>
+      <div class="grid2">${field('Km Cristolien ≤ 5 CV', `<input data-b="b2.0" inputmode="decimal" value="${b.b2[0]}">`)}${field('Km Cristolien 6 CV +', `<input data-b="b2.1" inputmode="decimal" value="${b.b2[1]}">`)}</div>
       <div class="grid2">${field('Km plein ≤ 5 CV', `<input data-b="plein.0" inputmode="decimal" value="${b.plein[0]}">`)}${field('Km plein 6 CV +', `<input data-b="plein.1" inputmode="decimal" value="${b.plein[1]}">`)}</div>
       ${field('Découcher forfait (€)', `<input data-b="forfait" inputmode="decimal" value="${b.forfait}">`)}
       <div class="grid2">${field('Plafond Paris', `<input data-b="plafond.paris" inputmode="decimal" value="${b.plafond.paris}">`)}${field('Plafond 92-93-94', `<input data-b="plafond.petite" inputmode="decimal" value="${b.plafond.petite}">`)}</div>
@@ -498,90 +642,170 @@ function viewReglages() {
       <div class="grid2">${field('Navigo Jour', `<input data-b="navigoJour" inputmode="decimal" value="${b.navigoJour}">`)}${field('Navigo Semaine', `<input data-b="navigoSemaine" inputmode="decimal" value="${b.navigoSemaine}">`)}</div>
       <button class="link" data-act="resetBaremes" style="align-self:flex-start">Remettre les barèmes 2026</button>` : `
       <div class="rowline"><span class="muted">Repas</span><span>${eur(b.repas)}</span></div>
-      <div class="rowline"><span class="muted">Km Créteil B2 (≤ 5 CV / 6 CV et +)</span><span>${eur(b.b2[0])} / ${eur(b.b2[1])}</span></div>
+      <div class="rowline"><span class="muted">Km Cristolien (≤ 5 CV / 6 CV et +)</span><span>${eur(b.b2[0])} / ${eur(b.b2[1])}</span></div>
       <div class="rowline"><span class="muted">Km plein (≤ 5 CV / 6 CV et +)</span><span>${eur(b.plein[0])} / ${eur(b.plein[1])}</span></div>
       <div class="rowline"><span class="muted">Découcher (forfait)</span><span>${eur(b.forfait)}</span></div>
       <div class="rowline"><span class="muted">Plafond transports (Navigo Jour / Semaine)</span><span>${eur(b.navigoJour)} / ${eur(b.navigoSemaine)}</span></div>`}
-  </section>
-  <section class="card">
-    <h2>Apparence</h2>
-    ${seg('theme', [['auto', 'Auto'], ['jour', 'Jour'], ['nuit', 'Nuit']], st.theme || 'auto')}
-    <p class="srcnote">Auto suit le réglage de ton téléphone.</p>
-  </section>
-  <a class="navcard" href="#/droits"><span>Mes droits</span><span class="muted">›</span></a>
-  <a class="navcard" href="#/installer"><span>Installer sur un autre téléphone</span><span class="muted">›</span></a>
-  <a class="navcard" href="#/sites"><span>Sites et distances (${S.sites.length})</span><span class="muted">›</span></a>
-  <section class="card">
-    <h2>Sauvegarde</h2>
-    <p class="sub" style="margin:0">Un fichier avec tes journées, réglages et photos, à ranger dans Fichiers, iCloud ou Google Drive.</p>
-    <div class="grid2"><button class="btn" data-act="backup">Sauvegarder</button><button class="btn ghost" data-act="restore">Restaurer</button></div>
-    <p style="margin:0;font-size:12px" class="muted">Dernière sauvegarde : ${esc(lb)}</p>
-    ${check('rappel', 'Rappel en fin de mois', st.rappel, 'between')}
   </section>`;
 }
-
-/* ===================== Écran : Sites ===================== */
-function viewSites() {
+function viewGpsHelp() {
   return `
-  ${head('Sites et distances', { back: '#/reglages', sub: 'Distances depuis Créteil B2 (trajet simple, liste du service du personnel).' })}
-  <div class="list">${S.sites.map(s => `<a class="item" href="#/site/${s.id}"><div style="min-width:0"><p class="t">${esc(s.nom)}${s.sure ? '' : ' <span class="tag">· à vérifier</span>'}</p>
-    <p class="d">B2 : ${kmTxt(s.kmB2)}${S.settings.habite94 ? ` · domicile : ${s.kmDom != null && s.kmDom !== '' ? kmTxt(num(s.kmDom)) : 'à renseigner'}` : ''}</p></div><span class="muted" style="font-size:18px">›</span></a>`).join('')}</div>
-  <button class="btn ghost" data-act="addSite">+ Ajouter un site</button>
-  <p class="sub" style="margin:0">« À vérifier » : adresse trouvée dans un annuaire public, confirme-la si tu peux.</p>`;
-}
-function mapsLinks(s) {
-  const home = S.settings.adresse.trim(); const dest = s.adresse;
-  const vm = `https://www.viamichelin.fr/web/Itineraires?departure=${encodeURIComponent(home)}&arrival=${encodeURIComponent(dest)}`;
-  const gm = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(home)}&destination=${encodeURIComponent(dest)}&travelmode=driving`;
-  return { vm, gm, home };
-}
-function viewSite(id) {
-  const s = siteById(id); if (!s) return viewSites();
-  const L = mapsLinks(s);
-  return `
-  ${head(s.nom, { back: '#/sites' })}
-  <section class="card">
-    ${field('Nom affiché', `<input data-site="nom" value="${esc(s.nom)}">`)}
-    ${field('Nom dans le tableau Excel', `<input data-site="label" value="${esc(s.label)}">`)}
-    ${field('Adresse', `<input data-site="adresse" value="${esc(s.adresse)}">`)}
-    ${s.sure ? '' : `<p class="sub" style="margin:0">Adresse trouvée dans un annuaire public, à vérifier.</p>`}
-    ${check('sure', 'Adresse vérifiée', s.sure)}
-    ${field('Distance Créteil B2 → site (km, trajet simple)', `<input data-site="kmB2" inputmode="decimal" value="${s.kmB2}">`)}
-  </section>
-  ${S.settings.habite94 ? `<section class="card">
-    <h2>Distance depuis mon domicile</h2>
-    ${field('Domicile → site (km, trajet simple)', `<input data-site="kmDom" inputmode="decimal" value="${esc(s.kmDom ?? '')}" placeholder="ex. 7">`)}
-    ${L.home ? `<a class="btn" href="${esc(L.vm)}" target="_blank" rel="noopener">Trouver ma distance sur ViaMichelin</a>
-      <p class="sub" style="margin:0">Choisis « trajet le plus court », puis reviens taper les km ci-dessus.</p>
-      <a class="link" href="${esc(L.gm)}" target="_blank" rel="noopener" style="align-self:center;display:flex;align-items:center">Ouvrir plutôt dans Google Maps</a>`
-      : `<div class="note info">Renseigne ton adresse dans <a href="#/reglages">Réglages</a> pour ouvrir l'itinéraire déjà rempli.</div>`}
-  </section>` : `<div class="note info">Tu habites hors du Val-de-Marne : la distance part toujours de Créteil B2.</div>`}
-  ${s.id.startsWith('u') ? `<button class="btn danger" data-act="delSite" data-id="${s.id}">Supprimer ce site</button>` : ''}`;
+  ${head('Autoriser la position', { back: '#/pointage' })}
+  <section class="card"><h2>iPhone</h2><p style="margin:0;font-size:14px;line-height:1.5">Réglages du téléphone → Confidentialité et sécurité → Service de localisation → Safari (ou Zarmig) → « Lorsque l'app est active ».</p></section>
+  <section class="card"><h2>Android</h2><p style="margin:0;font-size:14px;line-height:1.5">Ouvre Zarmig, appuie sur le cadenas ou les ⋮ en haut → Autorisations → Position → Autoriser. Ou : Paramètres → Applications → Chrome → Autorisations → Position.</p></section>
+  <p class="sub" style="margin:0">Sans la position, tout marche quand même : choisis simplement le site dans la liste.</p>`;
 }
 
-/* ===================== Accueil (1re ouverture) ===================== */
-function viewAccueil(n) {
-  const st = S.settings;
-  const steps = {
-    1: ['Bonjour\u00a0! On fait connaissance\u00a0?', "Ton nom et ton n° d'agent, et je remplis ton tableau Excel à ta place. Plus jamais de recopie !",
-      `<section class="card"><div class="grid2">${field('Nom', `<input data-s="nom" value="${esc(st.nom)}" autocomplete="family-name">`)}${field('Prénom', `<input data-s="prenom" value="${esc(st.prenom)}" autocomplete="given-name">`)}</div>${field("N° d'agent", `<input data-s="agent" inputmode="numeric" value="${esc(st.agent)}">`)}</section>`],
-    2: ['Tu habites où\u00a0?', "C'est juste pour calculer tes km au plus juste. Promis, ça reste sur ton téléphone.",
-      `<section class="card">${field('Adresse', `<input data-s="adresse" value="${esc(st.adresse)}" autocomplete="street-address" placeholder="n°, rue, code postal, ville">`)}<button class="btn dashed" data-act="locateHome">${PIN}Utiliser ma position</button>${(() => { const h = detect94(st.adresse); return !st.adresse.trim() ? '' : h == null ? `<p class="srcnote">Ajoute le code postal pour que je sache si tu es dans le 94.</p>` : h ? `<div class="result ok"><span>Val-de-Marne détecté</span><strong>domicile ou B2</strong></div>` : `<div class="result info"><span>Hors Val-de-Marne</span><strong>départ Créteil B2</strong></div>`; })()}<p class="srcnote">Pas dans le 94 ? Pas de souci, tes km partiront de Créteil B2.</p></section>`],
-    3: ['Et ta voiture\u00a0?', "Jette un œil à ta carte grise, case P.6 : c'est elle qui fixe le prix de ton km.",
-      `<section class="card">${seg('cv', [['5', '5 CV et moins'], ['6', '6 CV et plus']], String(st.cv))}<p class="srcnote">Taux Créteil B2 : ${eur(st.baremes.b2[0])}/km (5 CV et moins) ou ${eur(st.baremes.b2[1])}/km (6 CV et plus).</p></section><p class="sub" style="margin:0;text-align:center">Tu pourras tout changer quand tu veux dans Réglages.</p>`],
-  };
-  const [t, x, inner] = steps[n] || steps[1];
-  return `
-  <div class="head"><div class="l">${LOGO.replace('width="18" height="18"', 'width="36" height="36"')}<span style="font-size:18px;font-weight:700;color:var(--h1)">Zarmig</span></div><span class="over">Étape ${n} sur 3</span></div>
-  <div class="dots">${[1, 2, 3].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div>
-  <div><h1 style="font-size:26px;margin-top:8px">${esc(t)}</h1><p class="sub" style="font-size:15px">${esc(x)}</p></div>
-  ${inner}
-  <div style="margin-top:auto;display:flex;flex-direction:column;gap:6px;padding-top:20px">
-    <button class="btn big" data-act="onbNext" data-n="${n}">${n === 3 ? "C'est parti !" : 'Continuer'}</button>
-    <button class="link" data-act="onbSkip" style="align-self:center">Je ferai ça plus tard</button>
-  </div>`;
+/* ===================== Routeur et rendu ===================== */
+function route() { const r = (location.hash || '#/pointage').slice(2).split('/'); if (r[0] === 'ajouter') r[0] = 'pointage'; return r; }
+async function render() {
+  const [r, p, q] = route();
+  const views = { bienvenue: viewBienvenue, pointage: () => p === 'form' ? viewSaisie() : viewPointage(), formation: () => viewFormation(p, q), jour: () => viewJour(p),
+    mois: viewMois, historique: viewHistorique, droits: viewDroits, reglages: viewReglages, sauvegarde: viewSauvegarde, avance: viewAvance, gpshelp: viewGpsHelp,
+    sites: viewSites, site: () => viewSite(p), installer: viewInstaller };
+  const fn = views[r] || viewPointage;
+  document.body.classList.toggle('onb', r === 'bienvenue');
+  const scroll = window.scrollY;
+  $('#view').innerHTML = fn();
+  const tab = { pointage: 'pointage', formation: 'pointage', gpshelp: 'pointage', mois: 'mois', jour: 'mois' }[r] || (views[r] ? 'reglages' : 'pointage');
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+  if (render._last === location.hash) window.scrollTo(0, scroll); else window.scrollTo(0, 0);
+  render._last = location.hash;
+  document.querySelectorAll('img[data-photo]').forEach(async img => { const ph = await DB.get(img.dataset.photo, 'photos'); if (ph) img.src = URL.createObjectURL(ph.blob); });
 }
+window.addEventListener('hashchange', () => {
+  const [r0, r1] = route();
+  if (r0 !== 'pointage' || r1 !== 'form') draft = draft && !draft._new ? null : draft;
+  if (r0 !== 'formation') fo = null;
+  if (r0 === 'pointage' && !r1) { pickSite = null; runGps(false); }
+  if (r0 === 'formation') runGps(false);
+  render();
+});
 
+/* ===================== Interactions ===================== */
+const setSetting = async (k, v) => { S.settings[k] = v === 'true' ? true : v === 'false' ? false : (k === 'cv' ? Number(v) : v); await saveSettings(); if (k === 'theme') applyTheme(); };
+async function addKind(kind, iso, extra = {}) {
+  const exists = dayEntries(iso).find(d => kindOf(d) === kind);
+  if (exists) Object.assign(exists, extra); else S.days.push({ id: uid(), kind, date: iso, frais: [], decoucher: 'aucun', ...extra });
+  await saveDays();
+}
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act],[data-seg],[data-edit],[data-open],[data-delfrais],[data-month],[data-day]'); if (!el) return;
+  const [r] = route();
+  if (el.dataset.seg) {
+    const k = el.dataset.seg, v = el.dataset.val;
+    if (r === 'pointage') { draft[k] = v; if (k === 'mode') draft.plus30 = null; }
+    else if (r === 'installer') tutoOS = v;
+    else if (r === 'formation') fo[k] = v;
+    else await setSetting(k, v);
+    return render();
+  }
+  if (el.dataset.day) { location.hash = '#/jour/' + el.dataset.day; return; }
+  if (el.dataset.month) { curMonth = el.dataset.month; location.hash = '#/mois'; return; }
+  if (el.dataset.open || el.dataset.edit) {
+    const d = S.days.find(x => x.id === (el.dataset.open || el.dataset.edit)); if (!d) return;
+    const k = kindOf(d);
+    if (k === 'formation' || k === 'reunion') { fo = { kind: k, date: d.date, half: d.half || 'journee', from: d.from || 'domicile', fromSite: d.fromSite || S.sites[0]?.id }; location.hash = `#/formation/${k}/${d.date}`; return; }
+    if (k !== 'deplacement') { location.hash = '#/jour/' + d.date; return; }
+    draft = JSON.parse(JSON.stringify(d)); draft._new = false; location.hash = '#/pointage/form'; return;
+  }
+  if (el.dataset.delfrais != null) { draft.frais.splice(Number(el.dataset.delfrais), 1); return render(); }
+  const a = el.dataset.act;
+  if (a === 'welcomeDone') {
+    if (!S.settings.nom.trim()) return toast('Indique au moins ton nom.');
+    S.settings.onboarded = true; await saveSettings(); location.hash = '#/pointage'; computeHomeDistances(true); return;
+  }
+  if (a === 'welcomeSkip') { S.settings.onboarded = true; await saveSettings(); location.hash = '#/pointage'; return; }
+  if (a === 'prevY') { curYear--; return render(); }
+  if (a === 'nextY') { curYear++; return render(); }
+  if (a === 'hideInstall') { installHidden = true; try { sessionStorage.setItem('zarmig-install-hide', '1'); } catch {} return render(); }
+  if (a === 'gpsHelp') { location.hash = '#/gpshelp'; return; }
+  if (a === 'startDay') {
+    const sid = el.dataset.site || S.sites[0]?.id; const last = [...S.days].filter(d => kindOf(d) === 'deplacement').sort((x, y) => y.date.localeCompare(x.date))[0];
+    S.days.push({ id: uid(), kind: 'deplacement', date: todayISO(), nature: last?.nature || S.settings.nature, siteId: sid, arriveeLibre: '', kmLibre: '', depart: nowHM(), retour: '', departPrevu: last?.retour || '17:00',
+      mode: last?.mode || 'voiture', repasFourni: false, soirFourni: false, cantine: false, plus30: null, decoucher: 'aucun', zone: 'petite', frais: [], enCours: true });
+    await saveDays(); toast('Bonne journée !'); pickSite = null; return render();
+  }
+  if (a === 'finishDay') { const d = S.days.find(x => x.id === el.dataset.id); if (d) { d.retour = nowHM(); d.enCours = false; await saveDays(); } return render(); }
+  if (a === 'toggleFourni') { const d = S.days.find(x => x.id === el.dataset.id); if (d) { d.repasFourni = !d.repasFourni; await saveDays(); } return render(); }
+  if (a === 'toggleMode') { const d = S.days.find(x => x.id === el.dataset.id); if (d) { d.mode = d.mode === 'transports' ? 'voiture' : 'transports'; d.plus30 = null; await saveDays(); } return render(); }
+  if (a === 'addTicket') { const d = S.days.find(x => x.id === el.dataset.id); if (!d) return; draft = JSON.parse(JSON.stringify(d)); draft._new = false; location.hash = '#/pointage/form'; setTimeout(() => $('#photoInput').click(), 300); return; }
+  if (a === 'closeForgotten') { const d = S.days.find(x => x.id === el.dataset.id); const h = $('#oubliHeure')?.value; if (!h) return toast("Indique l'heure de fin."); if (d) { d.retour = h; d.enCours = false; await saveDays(); toast('Journée complétée'); } return render(); }
+  if (a === 'quickKind') {
+    const iso = el.dataset.date || todayISO(); const k = el.dataset.kind;
+    await addKind(k, iso); toast(k === 'tt' ? 'Télétravail noté' : 'Congé noté');
+    if (el.dataset.date) { location.hash = '#/jour/' + iso; return; } return render();
+  }
+  if (a === 'openFormation') { const iso = el.dataset.date; location.hash = `#/formation/${el.dataset.kind}${iso ? '/' + iso : ''}`; return; }
+  if (a === 'foFrom') { fo.from = el.dataset.v; return render(); }
+  if (a === 'saveFormation') {
+    if (fo.from === 'domicile' && S.settings.kmDomCrist == null) { if (!S.settings.adresse.trim()) return toast('Renseigne ton adresse dans Réglages.'); toast('Calcul de la distance…'); await computeHomeDistances(true); if (S.settings.kmDomCrist == null) return toast('Distance introuvable : vérifie ta connexion.'); }
+    await addKind(fo.kind, fo.date, { half: fo.half, from: fo.from, fromSite: fo.fromSite, nature: fo.kind.toUpperCase() });
+    toast(`${KINDS[fo.kind]} notée`); const back = route()[2] ? '#/jour/' + fo.date : '#/pointage'; fo = null; location.hash = back; return;
+  }
+  if (a === 'delEntry') { const d = S.days.find(x => x.id === el.dataset.id); if (!d || !confirm(`Supprimer ${KINDS[kindOf(d)].toLowerCase()} ?`)) return; for (const f of d.frais || []) if (f.photoId) await DB.del(f.photoId, 'photos'); S.days = S.days.filter(x => x.id !== d.id); await saveDays(); return render(); }
+  if (a === 'dayDep') { draft = newDraft(); draft.date = el.dataset.date; location.hash = '#/pointage/form'; return; }
+  if (a === 'manual') { draft = newDraft(); location.hash = '#/pointage/form'; return; }
+  if (a === 'recalcDist') return computeHomeDistances(true);
+  if (a === 'locateHome') {
+    toast('Je cherche ton adresse…');
+    try { const pos = await getPos(); const j = await fetch(`${GEO_API}/reverse?lon=${pos.lng}&lat=${pos.lat}&limit=1`).then(x => x.json()); const f = j.features && j.features[0];
+      if (!f) return toast("Je n'ai pas trouvé d'adresse ici.");
+      S.settings.adresse = f.properties.label; const h = detect94(S.settings.adresse); if (h != null) S.settings.habite94 = h; await saveSettings(); toast('Adresse remplie, vérifie-la'); render(); computeHomeDistances(true); return;
+    } catch (err) { return toast(err && err.code === 1 ? 'Position non autorisée.' : 'Impossible de trouver ta position.'); }
+  }
+  if (a === 'prev') return shiftMonth(-1);
+  if (a === 'next') return shiftMonth(1);
+  if (a === 'download') return downloadMonth(curMonth);
+  if (a === 'photo') return $('#photoInput').click();
+  if (a === 'fraisSansPhoto') { draft.frais.push({ id: uid(), type: 'parking', montant: '', photoId: null }); return render(); }
+  if (a === 'saveDay') {
+    if (!draft.date) return toast('Choisis une date.');
+    if (draft.nature === 'AUTRE' || (!NATURES.includes(draft.nature) && !String(draft.nature || '').trim())) return toast('Précise la nature du déplacement.');
+    if (draft.siteId === 'autre' && !String(draft.arriveeLibre || '').trim()) return toast("Indique le lieu d'arrivée.");
+    const dup = S.days.find(x => x.id !== draft.id && kindOf(x) === 'deplacement' && x.date === draft.date && x.siteId === draft.siteId && x.depart === draft.depart);
+    if (dup && !confirm('Tu as déjà pointé cette journée à ce site. Enregistrer quand même ?')) return;
+    const d = { ...draft, kind: 'deplacement' }; delete d._new; d.enCours = !d.retour;
+    const i = S.days.findIndex(x => x.id === d.id); if (i >= 0) S.days[i] = d; else S.days.push(d);
+    await saveDays(); curMonth = d.date.slice(0, 7); draft = null; toast('Journée enregistrée'); location.hash = d.date === todayISO() ? '#/pointage' : '#/mois'; return;
+  }
+  if (a === 'delDay') {
+    if (!confirm('Supprimer cette journée ?')) return;
+    for (const f of draft.frais || []) if (f.photoId) await DB.del(f.photoId, 'photos');
+    S.days = S.days.filter(x => x.id !== draft.id); await saveDays(); draft = null; location.hash = '#/mois'; return;
+  }
+  if (a === 'backup') return backup();
+  if (a === 'restore') return $('#restoreInput').click();
+  if (a === 'editBaremes') { window._editB = !window._editB; return render(); }
+  if (a === 'resetBaremes') { S.settings.baremes = JSON.parse(JSON.stringify(BAREMES_2026)); await saveSettings(); return render(); }
+  if (a === 'addSite') { const s = { id: 'u' + uid(), label: 'NOUVEAU SITE', nom: 'Nouveau site', kmB2: 0, adresse: '', sure: false, kmDom: null }; S.sites.push(s); await saveSites(); location.hash = '#/site/' + s.id; return; }
+  if (a === 'delSite') { if (!confirm('Supprimer ce site ?')) return; S.sites = S.sites.filter(s => s.id !== el.dataset.id); await saveSites(); location.hash = '#/sites'; return; }
+});
+document.addEventListener('change', async e => {
+  const t = e.target; const [r, p] = route();
+  const val = t.type === 'checkbox' ? t.checked : t.value;
+  if (r === 'pointage' && t.dataset.pick) { pickSite = val; return render(); }
+  if (r === 'formation' && t.dataset.fo) { fo[t.dataset.fo] = val; return render(); }
+  if (r === 'pointage' && draft) {
+    if (t.dataset.frais != null) { draft.frais[Number(t.dataset.frais)][t.dataset.fk] = val; return render(); }
+    const k = t.dataset.k; if (!k) return;
+    if (k === 'natureSel') draft.nature = val === 'AUTRE' ? 'AUTRE' : val;
+    else if (k === 'siteId') { draft.siteId = val; draft.plus30 = null; }
+    else draft[k] = val;
+    return render();
+  }
+  if (t.dataset.s === 'adresse') { S.settings.adresse = val; const h = detect94(val); if (h != null) S.settings.habite94 = h; await saveSettings(); render(); computeHomeDistances(true); return; }
+  if (t.dataset.s) { S.settings[t.dataset.s] = val; await saveSettings(); return; }
+  if (t.dataset.k && ['reglages', 'avance', 'sauvegarde'].includes(r)) { S.settings[t.dataset.k] = val; await saveSettings(); return; }
+  if (t.dataset.b) { const [k1, k2] = t.dataset.b.split('.'); const b = S.settings.baremes; if (k2 != null) b[k1][k2] = num(val); else b[k1] = num(val); await saveSettings(); return; }
+  if (r === 'site') {
+    const s = siteById(p); if (!s) return;
+    if (t.dataset.site === 'adresse') { s.adresse = val; s.lat = null; s.kmDomAuto = null; await geocodeSite(s); await saveSites(); render(); computeHomeDistances(true); return; }
+    if (t.dataset.site) { const k = t.dataset.site; s[k] = (k === 'kmB2') ? num(val) : (k === 'kmDom' ? (val === '' ? null : num(val)) : val); }
+    if (t.dataset.k === 'sure') s.sure = val;
+    await saveSites(); return render();
+  }
+});
 /* ===================== Thème jour / nuit ===================== */
 const darkMQ = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
 function applyTheme() {
@@ -591,120 +815,6 @@ function applyTheme() {
   const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = dark ? '#0E1626' : '#0C419A';
 }
 if (darkMQ && darkMQ.addEventListener) darkMQ.addEventListener('change', applyTheme);
-
-/* ===================== Routeur et rendu ===================== */
-function route() { const r = (location.hash || '#/pointage').slice(2).split('/'); if (r[0] === 'ajouter') r[0] = 'pointage'; return r; }
-async function render() {
-  const [r, p] = route();
-  const views = { accueil: () => viewAccueil(Number(p) || 1), historique: viewHistorique, pointage: () => p === 'form' ? viewSaisie() : viewPointage(), mois: viewMois, conseil: viewConseil, droits: viewDroits, reglages: viewReglages, sites: viewSites, site: () => viewSite(p), installer: viewInstaller };
-  const fn = views[r] || viewSaisie;
-  document.body.classList.toggle('onb', r === 'accueil');
-  const scroll = window.scrollY;
-  $('#view').innerHTML = fn();
-  const tab = { installer: 'pointage', historique: 'mois', pointage: 'pointage', mois: 'mois', conseil: 'conseil', droits: 'conseil', reglages: 'reglages', sites: 'reglages', site: 'reglages' }[r] || 'pointage';
-  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
-  if (render._last === location.hash) window.scrollTo(0, scroll); else window.scrollTo(0, 0);
-  render._last = location.hash;
-  document.querySelectorAll('img[data-photo]').forEach(async img => { const p = await DB.get(img.dataset.photo, 'photos'); if (p) img.src = URL.createObjectURL(p.blob); });
-}
-window.addEventListener('hashchange', () => { if (route()[0] === 'pointage' && !location.hash.includes('keep')) { /* nouvelle saisie */ } render(); });
-
-/* ===================== Interactions ===================== */
-document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-seg],[data-edit],[data-delfrais],[data-month]'); if (!el) return;
-  const [r] = route();
-  if (el.dataset.seg) {
-    const k = el.dataset.seg, v = el.dataset.val;
-    if (r === 'pointage') { draft[k] = v; if (k === 'mode') draft.plus30 = null; }
-    else if (r === 'installer') { tutoOS = v; }
-    else if (r === 'accueil') { S.settings[k] = v === 'true' ? true : v === 'false' ? false : (k === 'cv' ? Number(v) : v); await saveSettings(); }
-    else if (r === 'reglages') { S.settings[k] = v === 'true' ? true : v === 'false' ? false : (k === 'cv' ? Number(v) : v); await saveSettings(); if (k === 'theme') applyTheme(); }
-    return render();
-  }
-  if (el.dataset.month) { curMonth = el.dataset.month; location.hash = '#/mois'; return; }
-  if (el.dataset.edit) { const d = S.days.find(x => x.id === el.dataset.edit); draft = JSON.parse(JSON.stringify(d)); draft._new = false; location.hash = '#/pointage/form'; return; }
-  if (el.dataset.delfrais != null) { draft.frais.splice(Number(el.dataset.delfrais), 1); return render(); }
-  const a = el.dataset.act;
-  if (a === 'onbNext') { const n = Number(el.dataset.n); if (n >= 3) { S.settings.onboarded = true; await saveSettings(); location.hash = '#/pointage'; } else location.hash = '#/accueil/' + (n + 1); return; }
-  if (a === 'onbSkip') { S.settings.onboarded = true; await saveSettings(); location.hash = '#/pointage'; return; }
-  if (a === 'prevY') { curYear--; return render(); }
-  if (a === 'nextY') { curYear++; return render(); }
-  if (a === 'hideInstall') { installHidden = true; try { sessionStorage.setItem('zarmig-install-hide', '1'); } catch {} return render(); }
-  if (a === 'startDay') {
-    const sid = el.dataset.site || S.sites[0]?.id; const last = [...S.days].sort((x, y) => y.date.localeCompare(x.date))[0];
-    const d = { id: uid(), date: todayISO(), nature: last?.nature || S.settings.nature, siteId: sid, arriveeLibre: '', kmLibre: '', depart: nowHM(), retour: '', departPrevu: last?.retour || '17:00',
-      mode: last?.mode || 'voiture', repasFourni: false, soirFourni: false, cantine: false, plus30: null, decoucher: 'aucun', zone: 'petite', frais: [], enCours: true };
-    S.days.push(d); await saveDays(); toast('Bonne journée !'); pickSite = null; return render();
-  }
-  if (a === 'finishDay') { const d = S.days.find(x => x.id === el.dataset.id); if (d) { d.retour = nowHM(); d.enCours = false; await saveDays(); } return render(); }
-  if (a === 'closeForgotten') { const d = S.days.find(x => x.id === el.dataset.id); const h = $('#oubliHeure')?.value; if (!h) return toast("Indique l'heure de fin."); if (d) { d.retour = h; d.enCours = false; await saveDays(); toast('Journée complétée'); } return render(); }
-  if (a === 'manual') { draft = newDraft(); location.hash = '#/pointage/form'; return; }
-  if (a === 'regps') return runGps(true);
-  if (a === 'locateHome') {
-    toast('Je cherche ton adresse…');
-    try { const pos = await getPos(); const j = await fetch(`${GEO_API}/reverse?lon=${pos.lng}&lat=${pos.lat}&limit=1`).then(r => r.json()); const f = j.features && j.features[0];
-      if (!f) return toast("Je n'ai pas trouvé d'adresse ici.");
-      S.settings.adresse = f.properties.label; const h = detect94(S.settings.adresse); if (h != null) S.settings.habite94 = h; await saveSettings(); toast('Adresse remplie, vérifie-la'); return render();
-    } catch (e) { return toast(e && e.code === 1 ? 'Position non autorisée.' : 'Impossible de trouver ta position.'); }
-  }
-  if (a === 'pointerMois') { draft = newDraft(); if (curMonth !== todayISO().slice(0, 7)) draft.date = curMonth + '-01'; location.hash = '#/pointage/form'; return; }
-  if (a === 'prev') return shiftMonth(-1);
-  if (a === 'next') return shiftMonth(1);
-  if (a === 'photo') return $('#photoInput').click();
-  if (a === 'fraisSansPhoto') { draft.frais.push({ id: uid(), type: 'parking', montant: '', photoId: null }); return render(); }
-  if (a === 'saveDay') {
-    if (!draft.date) return toast('Choisis une date.');
-    if (draft.nature === 'AUTRE' || (!NATURES.includes(draft.nature) && !String(draft.nature || '').trim())) return toast('Précise la nature du déplacement.');
-    if (draft.siteId === 'autre' && !String(draft.arriveeLibre || '').trim()) return toast("Indique le lieu d'arrivée.");
-    const dup = S.days.find(x => x.id !== draft.id && x.date === draft.date && x.siteId === draft.siteId && x.depart === draft.depart);
-    if (dup && !confirm('Tu as déjà pointé cette journée à ce site. Enregistrer quand même ?')) return;
-    const d = { ...draft }; delete d._new; d.enCours = !d.retour;
-    const i = S.days.findIndex(x => x.id === d.id); if (i >= 0) S.days[i] = d; else S.days.push(d);
-    await saveDays(); curMonth = d.date.slice(0, 7); draft = null; toast('Journée enregistrée'); location.hash = '#/mois'; return;
-  }
-  if (a === 'delDay') {
-    if (!confirm('Supprimer cette journée ?')) return;
-    for (const f of draft.frais || []) if (f.photoId) await DB.del(f.photoId, 'photos');
-    S.days = S.days.filter(x => x.id !== draft.id); await saveDays(); draft = null; location.hash = '#/mois'; return;
-  }
-  if (a === 'excel') return exportExcel(curMonth);
-  if (a === 'pdf') return exportPDF(curMonth);
-  if (a === 'backup') return backup();
-  if (a === 'restore') return $('#restoreInput').click();
-  if (a === 'editBaremes') { window._editB = !window._editB; return render(); }
-  if (a === 'resetBaremes') { S.settings.baremes = JSON.parse(JSON.stringify(BAREMES_2026)); await saveSettings(); return render(); }
-  if (a === 'addSite') { const s = { id: 'u' + uid(), label: 'NOUVEAU SITE', nom: 'Nouveau site', kmB2: 0, adresse: '', sure: false, kmDom: null }; S.sites.push(s); await saveSites(); location.hash = '#/site/' + s.id; return; }
-  if (a === 'delSite') { if (!confirm('Supprimer ce site ?')) return; S.sites = S.sites.filter(s => s.id !== el.dataset.id); await saveSites(); location.hash = '#/sites'; return; }
-});
-
-document.addEventListener('change', async e => {
-  const t = e.target; const [r, p] = route();
-  const val = t.type === 'checkbox' ? t.checked : t.value;
-  if (r === 'pointage' && t.dataset.pick) { pickSite = val; return render(); }
-  if (r === 'pointage' && draft) {
-    if (t.dataset.frais != null) { draft.frais[Number(t.dataset.frais)][t.dataset.fk] = val; return render(); }
-    const k = t.dataset.k; if (!k) return;
-    if (k === 'natureSel') draft.nature = val === 'AUTRE' ? 'AUTRE' : val;
-    else if (k === 'siteId') { draft.siteId = val; draft.plus30 = null; }
-    else draft[k] = val;
-    return render();
-  }
-  if (r === 'conseil' && t.dataset.c) { cons[t.dataset.c] = val; return render(); }
-  if ((r === 'accueil' || r === 'reglages') && t.dataset.s === 'adresse') { S.settings.adresse = val; const h = detect94(val); if (h != null) S.settings.habite94 = h; await saveSettings(); return render(); }
-  if (r === 'accueil' && t.dataset.s) { S.settings[t.dataset.s] = val; await saveSettings(); return; }
-  if (r === 'reglages') {
-    if (t.dataset.s) { S.settings[t.dataset.s] = val; await saveSettings(); return; }
-    if (t.dataset.k) { S.settings[t.dataset.k] = val; await saveSettings(); return; }
-    if (t.dataset.b) { const [k1, k2] = t.dataset.b.split('.'); const b = S.settings.baremes; if (k2 != null) b[k1][k2] = num(val); else b[k1] = num(val); await saveSettings(); return; }
-  }
-  if (r === 'site') {
-    const s = siteById(p); if (!s) return;
-    if (t.dataset.site === 'adresse') { s.adresse = val; s.lat = null; await geocodeSite(s); await saveSites(); return render(); }
-    if (t.dataset.site) { const k = t.dataset.site; s[k] = (k === 'kmB2') ? num(val) : (k === 'kmDom' ? (val === '' ? null : num(val)) : val); }
-    if (t.dataset.k === 'sure') s.sure = val;
-    await saveSites(); return render();
-  }
-});
 
 /* ===================== Photos ===================== */
 async function compress(file) {
@@ -771,6 +881,8 @@ function setCell(xml, ref, value) {
 const excelDate = iso => { const d = dateObj(iso); return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000); };
 const excelTime = t => { const m = minutes(t); return m == null ? '' : m / 1440; };
 const r2 = n => Math.round(n * 100) / 100;
+const ROWS = 23;
+const excelRows = days => days.filter(d => { const k = kindOf(d); return k === 'deplacement' || ((k === 'formation' || k === 'reunion') && calcDay(d).km > 0); });
 function buildXlsx(days) {
   const T = window.XLSX_TEMPLATE; const dec = new TextDecoder();
   let sh = dec.decode(b64bytes(T['xl/worksheets/sheet1.xml']));
@@ -778,12 +890,18 @@ function buildXlsx(days) {
   sh = setCell(sh, 'B2', (st.nom || '').toUpperCase()); sh = setCell(sh, 'B3', (st.prenom || '').toUpperCase());
   sh = setCell(sh, 'B4', /^\d+$/.test(st.agent) ? Number(st.agent) : st.agent);
   days.forEach((d, i) => {
-    const r = 15 + i, c = calcDay(d), s = siteById(d.siteId);
+    const r = 15 + i, c = calcDay(d), s = siteById(d.siteId), k = kindOf(d);
     sh = setCell(sh, 'A' + r, excelDate(d.date));
-    sh = setCell(sh, 'B' + r, (d.nature || '').toUpperCase());
-    sh = setCell(sh, 'C' + r, st.depart || '');
-    sh = setCell(sh, 'D' + r, d.siteId === 'autre' ? (d.arriveeLibre || '').toUpperCase() : (s?.label || ''));
-    sh = setCell(sh, 'E' + r, excelTime(d.depart)); sh = setCell(sh, 'F' + r, excelTime(d.retour));
+    if (k === 'deplacement') {
+      sh = setCell(sh, 'B' + r, (d.nature || '').toUpperCase());
+      sh = setCell(sh, 'C' + r, st.depart || 'CRISTOLIEN');
+      sh = setCell(sh, 'D' + r, d.siteId === 'autre' ? (d.arriveeLibre || '').toUpperCase() : (s?.label || ''));
+      sh = setCell(sh, 'E' + r, excelTime(d.depart)); sh = setCell(sh, 'F' + r, excelTime(d.retour));
+    } else {
+      sh = setCell(sh, 'B' + r, k === 'formation' ? 'FORMATION' : 'REUNION');
+      sh = setCell(sh, 'C' + r, d.from === 'site' ? (siteById(d.fromSite)?.label || '') : homeCommune());
+      sh = setCell(sh, 'D' + r, st.depart || 'CRISTOLIEN');
+    }
     sh = setCell(sh, 'G' + r, c.G ? r2(c.G) : ''); sh = setCell(sh, 'H' + r, c.H ? r2(c.H) : ''); sh = setCell(sh, 'I' + r, c.I ? r2(c.I) : '');
     sh = setCell(sh, 'J' + r, c.km ? r2(c.km) : ''); sh = setCell(sh, 'K' + r, c.repas || ''); sh = setCell(sh, 'L' + r, c.dec || ''); sh = setCell(sh, 'M' + r, c.M ? r2(c.M) : '');
   });
@@ -791,16 +909,6 @@ function buildXlsx(days) {
   const order = ['[Content_Types].xml', '_rels/.rels', ...Object.keys(T).filter(k => k !== '[Content_Types].xml' && k !== '_rels/.rels')];
   return zip(order.map(name => ({ name, data: name === 'xl/worksheets/sheet1.xml' ? enc.encode(sh) : b64bytes(T[name]) })));
 }
-async function exportExcel(ym) {
-  const days = monthDays(ym); if (!days.length) return toast('Aucune journée ce mois-ci.');
-  if (!S.settings.nom) toast('Astuce : renseigne ton nom dans Réglages.');
-  for (let i = 0; i < days.length; i += 19) {
-    const part = days.length > 19 ? `_${i / 19 + 1}` : '';
-    const blob = new Blob([buildXlsx(days.slice(i, i + 19))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const ok = await deliver(blob, `Frais_de_mission_${ym}${part}.xlsx`); if (!ok) return;
-  }
-}
-
 /* ===================== PDF ===================== */
 const WIN = { '€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '–': 0x96, '—': 0x97, 'Œ': 0x8C, 'œ': 0x9C };
 function pdfStr(s) {
@@ -851,22 +959,43 @@ async function buildPDF(title, lines, images) {
   push(`trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF`);
   return new Blob(chunks, { type: 'application/pdf' });
 }
-async function exportPDF(ym) {
-  const days = monthDays(ym); if (!days.length) return toast('Aucune journée ce mois-ci.');
+async function buildMonthPDF(ym) {
+  const days = monthDays(ym);
   const [y, m] = ym.split('-').map(Number); const st = S.settings; const t = sumDays(days);
   const lines = [[`${st.prenom} ${st.nom}${st.agent ? ' · agent n° ' + st.agent : ''}`.trim() || ' ', 0], [' ', 0], ['Journées', 1]];
-  days.forEach(d => { const c = calcDay(d); lines.push([`${dateFR(d.date)}  ${lieu(d)}  ·  ${kmTxt(c.km)}  ·  ${c.repas} repas${c.dec ? ' · découcher' : ''}  ·  ${eur(c.total)}`, 0]); });
-  lines.push([' ', 0], [`Total estimé : ${eur(t.total)}  (km ${eur(t.kmEur)} · repas ${eur(t.repasEur)} · découchers ${eur(t.decEur)} · autres ${eur(t.autres)})`, 1]);
+  days.forEach(d => { const c = calcDay(d); const k = kindOf(d);
+    if (k === 'deplacement') lines.push([`${dateFR(d.date)}  Déplacement · ${lieu(d)}  ·  ${kmTxt(c.km)}  ·  ${c.repas} panier${c.dec ? ' · découcher' : ''}  ·  ${eur(c.total)}`, 0]);
+    else lines.push([`${dateFR(d.date)}  ${KINDS[k]}${k === 'formation' || k === 'reunion' ? ' · Cristolien' : ''}${c.km ? '  ·  ' + kmTxt(c.km) + '  ·  ' + eur(c.total) : ''}${c.ticket ? '  ·  ticket resto' : ''}`, 0]); });
+  lines.push([' ', 0], [`Total estimé : ${eur(t.total)}  (km ${eur(t.kmEur)} · paniers ${eur(t.repasEur)} · découchers ${eur(t.decEur)} · autres ${eur(t.autres)})`, 1]);
+  lines.push([`Tickets restaurant à recevoir : ${t.tickets}`, 1]);
   const images = [];
   for (const d of days) for (const f of d.frais || []) {
     if (!f.photoId) continue; const p = await DB.get(f.photoId, 'photos'); if (!p) continue;
     images.push({ caption: `${dateFR(d.date)} · ${fraisType(f.type)[1]} · ${f.montant ? eur(num(f.montant)) : 'montant ?'} · ${lieu(d)}`, bytes: new Uint8Array(await p.blob.arrayBuffer()), w: p.w, h: p.h });
   }
-  lines.push([' ', 0], [`${images.length} justificatif(s) en pages suivantes.`, 0]);
-  const blob = await buildPDF(`Zarmig · frais de déplacement · ${MOIS[m - 1]} ${y}`, lines, images);
-  await deliver(blob, `Justificatifs_${ym}.pdf`);
+  if (images.length) lines.push([' ', 0], [`${images.length} justificatif(s) en pages suivantes.`, 0]);
+  return buildPDF(`Zarmig · frais de déplacement · ${MOIS[m - 1]} ${y}`, lines, images);
 }
-
+async function deliverMany(items) {
+  const files = items.map(([blob, name]) => new File([blob], name, { type: blob.type }));
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files, title: 'Zarmig' }); return true; } catch (err) { if (err.name === 'AbortError') return false; }
+  }
+  for (const [blob, name] of items) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); await new Promise(r => setTimeout(r, 600)); }
+  return true;
+}
+async function downloadMonth(ym) {
+  const days = monthDays(ym); if (!days.length) return toast('Rien de pointé ce mois-ci.');
+  if (!S.settings.nom) toast('Astuce : renseigne ton nom dans Réglages.');
+  toast('Je prépare tes fichiers…');
+  const rows = excelRows(days); const items = [];
+  for (let i = 0; i < rows.length; i += ROWS) {
+    const part = rows.length > ROWS ? `_${i / ROWS + 1}` : '';
+    items.push([new Blob([buildXlsx(rows.slice(i, i + ROWS))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Frais_de_mission_${ym}${part}.xlsx`]);
+  }
+  items.push([await buildMonthPDF(ym), `Recapitulatif_${ym}.pdf`]);
+  await deliverMany(items);
+}
 /* ===================== Sauvegarde ===================== */
 const blobToDataURL = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
 async function backup() {
@@ -891,12 +1020,14 @@ $('#restoreInput').addEventListener('change', async e => {
 /* ===================== Démarrage ===================== */
 (async () => {
   await load();
-  if (S.settings.onboarded == null) { S.settings.onboarded = !!(S.settings.nom || S.days.length); await saveSettings(); }
+  if (S.settings.onboarded == null) { S.settings.onboarded = !!(S.settings.nom || S.days.length); }
+  if (S.settings.nom) S.settings.onboarded = true;
+  await saveSettings(); await saveSites();
   applyTheme();
-  if (route()[0] === 'pointage' && !route()[1]) setTimeout(() => runGps(false), 300);
-  if (!S.settings.onboarded && !location.hash.startsWith('#/accueil')) location.hash = '#/accueil/1';
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  window.addEventListener('hashchange', () => { const [r0, r1] = route(); if (r0 !== 'pointage' || r1 !== 'form') draft = draft && !draft._new ? null : draft; if (r0 === 'pointage' && !r1) { pickSite = null; runGps(false); } });
+  if (!S.settings.onboarded && !S.settings.nom) location.hash = '#/bienvenue';
   render();
+  const [r0, r1] = route(); if (r0 === 'pointage' && !r1) setTimeout(() => runGps(false), 300);
+  if (S.settings.adresse.trim()) setTimeout(() => computeHomeDistances(false), 800);
 })();
