@@ -34,7 +34,7 @@ const SETTINGS_DEFAUT = {
   nom: '', prenom: '', agent: '', adresse: '', habite94: true, cv: 5, taux: 'b2', navigo: false,
   depart: 'CRISTOLIEN', nature: 'ACCUEIL', gps: true, kmDomCrist: null, homeGeo: null, theme: 'auto', baremes: BAREMES_2026, lastBackup: null, rappel: true,
 };
-const NATURES = ['ACCUEIL', 'FORMATION', 'MISSION'];
+const NATURES = ['ACCUEIL', 'MISSION'];
 const CRISTOLIEN = { nom: 'Cristolien', adresse: '93-95 avenue du Général de Gaulle, 94000 Créteil', lat: 48.795314, lng: 2.447196 };
 const KINDS = { deplacement: 'Déplacement', tt: 'Télétravail', formation: 'Formation', reunion: 'Réunion', conge: 'Congé' };
 const TICKET_KINDS = ['tt', 'formation', 'reunion'];
@@ -270,7 +270,8 @@ function viewHistorique() {
 let draft = null;
 function newDraft() {
   const last = [...S.days].sort((a, b) => b.date.localeCompare(a.date))[0];
-  return { id: uid(), date: todayISO(), nature: last?.nature || S.settings.nature, siteId: last?.siteId || S.sites[0]?.id, arriveeLibre: '', kmLibre: '',
+  const nat = NATURES.includes(last?.nature) ? last.nature : 'ACCUEIL';
+  return { id: uid(), date: todayISO(), nature: nat, siteId: nat === 'ACCUEIL' ? (last && last.siteId !== 'autre' ? last.siteId : S.sites[0]?.id) : 'autre', arriveeLibre: '', kmLibre: '',
     depart: last?.depart || '08:00', retour: last?.retour || '17:00', mode: last?.mode || 'voiture', repasFourni: false, soirFourni: false, cantine: false,
     plus30: null, decoucher: 'aucun', zone: 'petite', frais: [], _new: true };
 }
@@ -293,8 +294,8 @@ function viewSaisie() {
       ${field('Nature', `<select data-k="natureSel">${NATURES.map(n => `<option value="${n}" ${n === natureSel ? 'selected' : ''}>${cap(n.toLowerCase())}</option>`).join('')}<option value="AUTRE" ${natureSel === 'AUTRE' ? 'selected' : ''}>Autre…</option></select>`)}
     </div>
     ${natureSel === 'AUTRE' ? field('Nature (texte libre)', `<input data-k="nature" value="${esc(d.nature === 'AUTRE' ? '' : d.nature)}">`) : ''}
-    ${field("Site d'arrivée", `<select data-k="siteId">${siteOptions(d.siteId)}<option value="autre" ${d.siteId === 'autre' ? 'selected' : ''}>Autre lieu…</option></select>`)}
-    ${d.siteId === 'autre' ? field("Lieu d'arrivée", `<input data-k="arriveeLibre" value="${esc(d.arriveeLibre)}" placeholder="ex. PARIS 13">`) : ''}
+    ${d.siteId !== 'autre' ? field("Site d'arrivée (espaces d'accueil)", `<select data-k="siteId">${siteOptions(d.siteId)}</select>`)
+      : field("Lieu d'arrivée", `<input data-k="arriveeLibre" value="${esc(d.arriveeLibre)}" placeholder="ex. PARIS 13">`)}
     <div class="grid2">
       ${field('Départ', `<input type="time" data-k="depart" value="${esc(d.depart)}">`)}
       ${field('Retour', `<input type="time" data-k="retour" value="${esc(d.retour)}">`)}
@@ -448,8 +449,16 @@ function home94Line() {
 }
 
 /* ===================== Aujourd'hui ===================== */
-const bigBtn = (txt, sub, act, extra = '', dark = false) => `<button class="btn" data-act="${act}" ${extra} style="height:150px;border-radius:28px;flex-direction:column;gap:6px;font-size:26px;font-weight:700;${dark ? 'background:var(--btndark)' : ''}">${txt}<span style="font-size:14px;font-weight:500;opacity:.85">${sub}</span></button>`;
 const chipBtn = (txt, act, extra = '', on = false) => `<button class="btn ghost" data-act="${act}" ${extra} style="flex:1;height:52px;border-radius:16px;font-size:15px;${on ? 'background:var(--tint);' : 'border-color:var(--field);color:var(--ink);'}">${txt}</button>`;
+const dureeTxt = hm => { const m = minutes(nowHM()) - minutes(hm); if (m == null || isNaN(m) || m < 1) return 'à l\'instant'; const h = Math.floor(m / 60), r = m % 60; return h ? `${h} h ${pad(r)}` : `${r} min`; };
+function panierState(cur) {
+  const c = calcDay({ ...cur, retour: nowHM() }); const dep = minutes(cur.depart);
+  const midi = c.ticketDay ? ['off', 'ticket'] : c.midi ? ['on', 'acquis'] : (cur.repasFourni || cur.cantine) ? ['off', 'fourni'] : dep > 11 * 60 ? ['off', 'non dû'] : ['wait', 'dès 14h'];
+  const soir = c.ticketDay ? ['off', 'ticket'] : c.soir ? ['on', 'acquis'] : cur.soirFourni ? ['off', 'fourni'] : dep > 18 * 60 ? ['off', 'non dû'] : ['wait', 'dès 21h'];
+  const pill = (l, [st, t]) => `<span class="pill ${st}">${st === 'on' ? '✓ ' : ''}${l}<small>${t}</small></span>`;
+  return `<div class="pills">${pill('Midi', midi)}${pill('Soir', soir)}</div>`;
+}
+let sqAnim = false;
 function viewPointage() {
   const today = todayISO();
   const forgotten = S.days.filter(d => d.enCours && d.date < today).sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -457,49 +466,55 @@ function viewPointage() {
   const dep = entries.filter(d => kindOf(d) === 'deplacement');
   const cur = dep.find(d => d.enCours);
   const others = entries.filter(d => kindOf(d) !== 'deplacement');
-  const last = [...S.days].filter(d => kindOf(d) === 'deplacement').sort((a, b) => b.date.localeCompare(a.date))[0];
+  const anim = sqAnim ? ' anim' : ''; sqAnim = false;
   let html = `${head("Aujourd'hui", { over: 'Zarmig', logo: true })}
-  <p class="sub" style="margin:-8px 0 0;font-size:15px">${dateLongFR(today)}</p>
-  ${installBanner()}
-  ${!S.settings.nom ? `<a class="note warn" href="#/bienvenue" style="display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px"><span><strong>Termine ta configuration</strong> (1 minute).</span><span>›</span></a>` : ''}`;
+  <p class="sub" style="margin:-8px 0 0;font-size:15px">${dateLongFR(today)}</p>`;
+  let notes = `${!S.settings.nom ? `<a class="note warn" href="#/bienvenue" style="display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px"><span><strong>Termine ta configuration</strong> (1 minute).</span><span>›</span></a>` : ''}`;
   if (forgotten) {
-    html += `<div class="note warn" style="display:flex;flex-direction:column;gap:10px;font-size:15px"><span><strong>Tu as oublié de terminer ${esc(dateCourt(forgotten.date).toLowerCase())}.</strong> À quelle heure es-tu partie ?</span>
+    notes = `<div class="note warn" style="display:flex;flex-direction:column;gap:10px;font-size:15px"><span><strong>Tu as oublié de terminer ${esc(dateCourt(forgotten.date).toLowerCase())}.</strong> À quelle heure es-tu partie ?</span>
       ${field('Heure de fin', `<input type="time" id="oubliHeure" value="${esc(forgotten.departPrevu || '17:00')}">`)}
-      <button class="btn" data-act="closeForgotten" data-id="${forgotten.id}">Valider</button></div>`;
+      <button class="btn" data-act="closeForgotten" data-id="${forgotten.id}">Valider</button></div>` + notes;
   }
   const chips = `<div style="display:flex;gap:8px">${chipBtn('Télétravail', 'quickKind', 'data-kind="tt"')}${chipBtn('Formation', 'openFormation', 'data-kind="formation"')}${chipBtn('Réunion', 'openFormation', 'data-kind="reunion"')}</div>`;
   if (cur) {
-    html += `<div class="rowline" style="font-size:15px;justify-content:flex-start;gap:8px"><span style="color:var(--blue);display:flex">${PIN}</span><span>${esc(lieu(cur))} · depuis ${esc(cur.depart)}</span></div>
-      ${bigBtn('Je termine', 'Appuie en partant', 'finishDay', `data-id="${cur.id}"`, true)}
+    html += `<div class="bigsq dark${anim}"><div class="sqline">${PIN}<span>${esc(lieu(cur))} · depuis ${dureeTxt(cur.depart)}</span></div>
+        <button class="sqact" data-act="finishDay" data-id="${cur.id}">Je termine</button>${panierState(cur)}</div>
+      <p class="sub" style="margin:0;text-align:center">Une particularité aujourd'hui ?</p>
       <div style="display:flex;gap:8px">${chipBtn('Repas fourni', 'toggleFourni', `data-id="${cur.id}"`, cur.repasFourni)}${chipBtn('+ Ticket', 'addTicket', `data-id="${cur.id}"`)}${chipBtn('Transports', 'toggleMode', `data-id="${cur.id}"`, cur.mode === 'transports')}</div>
       <p class="sub" style="margin:0;text-align:center">Réunion ou formation cet après-midi ? <button class="link" data-act="openFormation" data-kind="reunion" style="min-height:0">Réunion</button> · <button class="link" data-act="openFormation" data-kind="formation" style="min-height:0">Formation</button></p>`;
   } else if (entries.length) {
     const total = entries.reduce((a, d) => a + calcDay(d).total, 0);
-    html += `<div class="note ok" style="font-size:16px"><strong>Journée enregistrée, bonne soirée !</strong></div>
+    const tk = entries.some(d => TICKET_KINDS.includes(kindOf(d)));
+    html += `<div class="bigsq${anim}" style="justify-content:space-between"><div><p style="margin:0;font-size:14px">Journée enregistrée</p><p style="margin:2px 0 0;font-size:36px;font-weight:700;letter-spacing:-0.5px">${eur(total)}</p><p style="margin:2px 0 0;font-size:14px;opacity:.9">${tk ? '1 ticket resto' : 'Bonne soirée !'}</p></div>
+        <div class="tile" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><p style="font-size:14px">${entries.map(d => KINDS[kindOf(d)]).join(' + ')}</p><p style="font-size:14px;text-align:right">${esc(lieu(dep[0] || entries[0]))}</p></div></div>
       <section class="card" style="gap:8px">${entries.map(d => { const c = calcDay(d); const k = kindOf(d);
         const det = k === 'deplacement' ? `${esc(d.depart)}–${esc(d.retour)} · ${d.mode === 'voiture' ? kmTxt(c.km) : 'transports'}${c.repas ? ' · panier' : ''}` : k === 'tt' ? 'ticket resto' : `${c.km ? kmTxt(c.km) + ' · ' : ''}ticket resto`;
-        return `<button class="item" data-open="${d.id}" style="box-shadow:none"><div><p class="t">${KINDS[k]} · ${esc(lieu(d))}</p><p class="d">${det}</p></div><p class="v">${c.total ? eur(c.total) : ''} ›</p></button>`; }).join('')}
-      <div class="result ok"><span>Total du jour</span><strong>${eur(total)}</strong></div></section>
+        return `<button class="item" data-open="${d.id}" style="box-shadow:none"><div><p class="t">${KINDS[k]} · ${esc(lieu(d))}</p><p class="d">${det}</p></div><p class="v">${c.total ? eur(c.total) : ''} ›</p></button>`; }).join('')}</section>
       ${dep.length && !others.length ? `<p class="sub" style="margin:0;text-align:center">Réunion ou formation aujourd'hui ? <button class="link" data-act="openFormation" data-kind="reunion" style="min-height:0">Réunion</button> · <button class="link" data-act="openFormation" data-kind="formation" style="min-height:0">Formation</button></p>` : ''}`;
   } else {
-    const sel = pickSite || (gpsState.status === 'found' ? gpsState.site : null) || (last && last.siteId !== 'autre' ? last.siteId : S.sites[0]?.id);
-    const s = siteById(sel);
+    const sel = pickSite || (gpsState.status === 'found' ? gpsState.site : '') || '';
     let gpsLine = '';
     if (S.settings.gps) {
-      if (gpsState.status === 'loading') gpsLine = `<span>Je cherche où tu es…</span>`;
-      else if (gpsState.status === 'denied') gpsLine = `<span>Position refusée. <button class="link" data-act="gpsHelp" style="min-height:0">Comment l'autoriser ?</button></span>`;
-      else if (gpsState.status === 'none') gpsLine = `<span>Pas de centre tout près.</span>`;
+      if (gpsState.status === 'loading') gpsLine = `Je cherche où tu es…`;
+      else if (gpsState.status === 'denied') gpsLine = `Position refusée : choisis ton site dans la case bleue. <button class="link" data-act="gpsHelp" style="min-height:0">Comment l'autoriser ?</button>`;
+      else if (gpsState.status === 'none' && !sel) gpsLine = `Pas de centre reconnu tout près : choisis ton site dans la case bleue.`;
+      else if (gpsState.status === 'found' && !pickSite && !gpsState.sure) gpsLine = `Tu sembles être ici. Vérifie le site.`;
     }
-    html += `<div style="display:flex;align-items:center;gap:8px;font-size:15px"><span style="color:var(--blue);display:flex">${PIN}</span>
-        <select data-pick="1" aria-label="Site" style="flex:1;border:0;background:transparent;font:600 15px var(--font);color:var(--ink);padding:6px 0">${siteOptions(sel)}</select></div>
-      ${gpsLine ? `<p class="srcnote" style="margin-top:-8px">${gpsLine}</p>` : (gpsState.status === 'found' && !pickSite && !gpsState.sure ? `<p class="srcnote" style="margin-top:-8px">Tu sembles être ici. Vérifie le site.</p>` : '')}
-      ${bigBtn('Je commence', 'Déplacement · km + panier', 'startDay', `data-site="${s ? s.id : ''}"`)}
+    html += `<div class="bigsq"><label class="sqline sqsel">${PIN}<select data-pick="1" aria-label="Site">${sel ? '' : '<option value="" selected disabled>Choisis ton site</option>'}${siteOptions(sel)}</select><span aria-hidden="true">▾</span></label>
+        <button class="sqact" data-act="startDay" data-site="${esc(sel)}">Je commence<small>Déplacement · km + panier</small></button></div>
       <p class="sub" style="margin:0;text-align:center">Ou aujourd'hui c'est :</p>
-      ${chips}`;
+      ${chips}
+      ${gpsLine ? `<div class="note info">${gpsLine}</div>` : ''}`;
   }
-  html += `<button class="link" data-act="manual" style="align-self:center">Ajouter un jour passé</button>`;
+  html += notes + installBanner() + `<button class="link" data-act="manual" style="align-self:center">Ajouter un jour passé</button>`;
   return html;
 }
+setInterval(() => {
+  const [r, p] = route(); if (r !== 'pointage' || p || document.hidden) return;
+  if (!S.days.some(d => d.enCours && d.date === todayISO())) return;
+  const ae = document.activeElement; if (ae && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return;
+  render();
+}, 30000);
 
 /* ===================== Formation / Réunion ===================== */
 let fo = null;
@@ -555,16 +570,19 @@ function viewMois() {
   const today = todayISO();
   const firstUse = S.days.reduce((mn, d) => d.date < mn ? d.date : mn, today);
   const next = MOIS[m % 12];
-  const lead = wdays.length ? wdays[0].wd - 1 : 0;
-  const cells = '<div></div>'.repeat(lead) + wdays.map(w => {
+  const F = feries(y); const all = [];
+  for (let d = 1; d <= 31; d++) { const dt = new Date(y, m - 1, d); if (dt.getMonth() !== m - 1) break; const iso = `${curMonth}-${pad(d)}`; const wd = dt.getDay(); all.push({ iso, d, wd, we: wd === 0 || wd === 6, ferie: F.has(iso) }); }
+  const lead = (all[0].wd + 6) % 7;
+  const cells = '<div></div>'.repeat(lead) + all.map(w => {
     const es = dayEntries(w.iso); const k = es.length ? (es.find(x => x.enCours) ? 'encours' : kindOf(es.find(x => kindOf(x) === 'deplacement') || es[0])) : null;
     const extra = es.length > 1 ? '+' : '';
     let bg = 'var(--card)', fg = 'var(--ink)', bd = '1px solid var(--line)', lab = '';
-    if (w.ferie) { bg = 'var(--seg)'; fg = 'var(--muted)'; bd = '1px solid transparent'; lab = 'férié'; }
+    if (w.ferie && !k) { bg = 'var(--seg)'; fg = 'var(--muted)'; bd = '1px solid transparent'; lab = 'férié'; }
+    else if (w.we && !k) { bg = 'var(--bg)'; fg = 'var(--muted)'; }
     else if (k === 'encours') { bg = 'var(--ok-bg)'; fg = 'var(--ok)'; bd = '1px solid transparent'; lab = 'en cours'; }
     else if (k) { [bg, fg] = KIND_COLOR[k]; bd = '1px solid transparent'; lab = { deplacement: '', tt: 'TT', formation: 'form.', reunion: 'réun.', conge: 'congé' }[k] + extra; }
-    else if (w.iso < today && w.iso >= firstUse) { bg = 'var(--warn-bg)'; fg = 'var(--warn)'; bd = '1px solid var(--warn-line)'; lab = '?'; }
-    return `<button data-day="${w.iso}" aria-label="${dateLongFR(w.iso)}" style="height:46px;border-radius:10px;background:${bg};color:${fg};border:${bd};display:flex;flex-direction:column;align-items:center;justify-content:center;font:600 15px var(--font);line-height:1.1;cursor:pointer;padding:0">${w.d}${lab ? `<span style="font-size:9px;font-weight:500">${lab}</span>` : ''}</button>`;
+    else if (!w.ferie && w.iso < today && w.iso >= firstUse) { bg = 'var(--warn-bg)'; fg = 'var(--warn)'; bd = '1px solid var(--warn-line)'; lab = '?'; }
+    return `<button data-day="${w.iso}" aria-label="${dateLongFR(w.iso)}" style="height:44px;border-radius:9px;background:${bg};color:${fg};border:${bd};display:flex;flex-direction:column;align-items:center;justify-content:center;font:600 14px var(--font);line-height:1.1;cursor:pointer;padding:0;min-width:0">${w.d}${lab ? `<span style="font-size:9px;font-weight:500">${lab}</span>` : ''}</button>`;
   }).join('');
   const dot = (c, txt) => `<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:10px;height:10px;border-radius:3px;background:${c}"></span>${txt}</span>`;
   const now = new Date(); const lb = S.settings.lastBackup ? new Date(S.settings.lastBackup) : null;
@@ -573,17 +591,17 @@ function viewMois() {
   return `
   ${head(`${cap(MOIS[m - 1])} ${y}`, { over: 'Mon mois', right: `<div style="display:flex;gap:8px"><button class="sq" data-act="prev" aria-label="Mois précédent">‹</button><button class="sq" data-act="next" aria-label="Mois suivant">›</button></div>` })}
   <p class="sub" style="margin:-8px 0 0;font-size:15px">${worked} jour${worked > 1 ? 's' : ''} travaillé${worked > 1 ? 's' : ''} sur ${ouvres} jours ouvrés</p>
-  <section class="hero" style="gap:12px">
+  <section class="hero bigsq" style="justify-content:space-between">
     <div><p style="font-size:14px">Tu vas toucher environ</p><p class="big">${eur(t.total)}</p><p style="font-size:14px;opacity:.9;margin-top:2px">${t.nDep} déplacement${t.nDep > 1 ? 's' : ''} · ${kmTxt(t.km)} · ${t.repas} panier${t.repas > 1 ? 's' : ''}</p></div>
     <div class="tile" style="display:flex;justify-content:space-between;align-items:center"><p style="font-size:14px">Tickets resto à recevoir en ${next}</p><p style="font-size:20px">${t.tickets}</p></div>
   </section>
-  ${needBackup ? `<div class="note warn"><strong>Pense à sauvegarder.</strong> <a href="#/sauvegarde">Sauvegarder maintenant ›</a></div>` : ''}
-  ${missing ? `<div class="note warn"><strong>Rien oublié ?</strong> ${missing} jour${missing > 1 ? 's' : ''} passé${missing > 1 ? 's' : ''} sans pointage (en orange).</div>` : ''}
-  ${t.plafond > 0 ? `<div class="note info">Tes frais de train et métro dépassent le plafond Navigo : l'estimation retire ${eur(t.plafond)}.</div>` : ''}
   <section class="card" style="gap:8px">
-    <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px">${['L', 'M', 'M', 'J', 'V'].map(x => `<div style="text-align:center;font-size:12px;color:var(--muted)">${x}</div>`).join('')}${cells}</div>
+    <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((x, i) => `<div style="text-align:center;font-size:12px;color:var(--muted);${i > 4 ? 'opacity:.7' : ''}">${x}</div>`).join('')}${cells}</div>
     <div style="display:flex;gap:10px;font-size:12px;color:var(--muted);flex-wrap:wrap">${dot('var(--brand)', 'déplacement')}${dot('#6D4AC9', 'télétravail')}${dot('#0E8A7E', 'formation')}${dot('#B45309', 'réunion')}${dot('var(--seg)', 'congé / férié')}</div>
   </section>
+  ${needBackup ? `<div class="note warn"><strong>Pense à sauvegarder.</strong> <a href="#/sauvegarde">Sauvegarder maintenant ›</a></div>` : ''}
+  ${missing ? `<div class="note warn"><strong>Rien oublié ?</strong> ${missing} jour${missing > 1 ? 's' : ''} passé${missing > 1 ? 's' : ''} sans pointage (en orange).</div>` : ''}
+  ${t.plafond > 0 ? `<div class="note info">Tes frais de train et métro dépassent le plafond Navigo : l'estimation retire ${eur(t.plafond)}.</div>` : ''}
   <p class="sub" style="margin:0">Touche un jour pour le voir, le modifier ou l'ajouter.</p>
   <button class="btn big" data-act="download" style="margin-top:auto">Télécharger</button>
   <p class="srcnote" style="text-align:center">Tableau Excel du mois + récapitulatif PDF (avec les justificatifs s'il y en a).</p>`;
@@ -721,12 +739,12 @@ document.addEventListener('click', async e => {
   if (a === 'hideInstall') { installHidden = true; try { sessionStorage.setItem('zarmig-install-hide', '1'); } catch {} return render(); }
   if (a === 'gpsHelp') { location.hash = '#/gpshelp'; return; }
   if (a === 'startDay') {
-    const sid = el.dataset.site || S.sites[0]?.id; const last = [...S.days].filter(d => kindOf(d) === 'deplacement').sort((x, y) => y.date.localeCompare(x.date))[0];
-    S.days.push({ id: uid(), kind: 'deplacement', date: todayISO(), nature: last?.nature || S.settings.nature, siteId: sid, arriveeLibre: '', kmLibre: '', depart: nowHM(), retour: '', departPrevu: last?.retour || '17:00',
+    const sid = el.dataset.site || pickSite; if (!sid) { toast('Choisis ton site.'); const sl = $('select[data-pick]'); if (sl) sl.focus(); return; } const last = [...S.days].filter(d => kindOf(d) === 'deplacement').sort((x, y) => y.date.localeCompare(x.date))[0];
+    S.days.push({ id: uid(), kind: 'deplacement', date: todayISO(), nature: 'ACCUEIL', siteId: sid, arriveeLibre: '', kmLibre: '', depart: nowHM(), retour: '', departPrevu: last?.retour || '17:00',
       mode: last?.mode || 'voiture', repasFourni: false, soirFourni: false, cantine: false, plus30: null, decoucher: 'aucun', zone: 'petite', frais: [], enCours: true });
-    await saveDays(); toast('Bonne journée !'); pickSite = null; return render();
+    await saveDays(); toast('Bonne journée !'); pickSite = null; sqAnim = true; try { navigator.vibrate && navigator.vibrate(30); } catch {} return render();
   }
-  if (a === 'finishDay') { const d = S.days.find(x => x.id === el.dataset.id); if (d) { d.retour = nowHM(); d.enCours = false; await saveDays(); } return render(); }
+  if (a === 'finishDay') { const d = S.days.find(x => x.id === el.dataset.id); if (d) { d.retour = nowHM(); d.enCours = false; await saveDays(); } sqAnim = true; try { navigator.vibrate && navigator.vibrate(30); } catch {} return render(); }
   if (a === 'toggleFourni') { const d = S.days.find(x => x.id === el.dataset.id); if (d) { d.repasFourni = !d.repasFourni; await saveDays(); } return render(); }
   if (a === 'toggleMode') { const d = S.days.find(x => x.id === el.dataset.id); if (d) { d.mode = d.mode === 'transports' ? 'voiture' : 'transports'; d.plus30 = null; await saveDays(); } return render(); }
   if (a === 'addTicket') { const d = S.days.find(x => x.id === el.dataset.id); if (!d) return; draft = JSON.parse(JSON.stringify(d)); draft._new = false; location.hash = '#/pointage/form'; setTimeout(() => $('#photoInput').click(), 300); return; }
@@ -789,7 +807,7 @@ document.addEventListener('change', async e => {
   if (r === 'pointage' && draft) {
     if (t.dataset.frais != null) { draft.frais[Number(t.dataset.frais)][t.dataset.fk] = val; return render(); }
     const k = t.dataset.k; if (!k) return;
-    if (k === 'natureSel') draft.nature = val === 'AUTRE' ? 'AUTRE' : val;
+    if (k === 'natureSel') { draft.nature = val; if (val === 'ACCUEIL') { if (draft.siteId === 'autre') draft.siteId = S.sites[0]?.id; } else draft.siteId = 'autre'; draft.plus30 = null; }
     else if (k === 'siteId') { draft.siteId = val; draft.plus30 = null; }
     else draft[k] = val;
     return render();

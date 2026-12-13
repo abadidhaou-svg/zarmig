@@ -125,6 +125,25 @@ nav.tabs a{display:flex;flex-direction:column;align-items:center;justify-content
 nav.tabs a.on{color:var(--blue)}
 .toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--toast);color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;z-index:20;max-width:90vw;text-align:center}
 .hidden{display:none!important}
+.bigsq{height:210px;box-sizing:border-box;border-radius:24px;padding:20px;background:var(--brand);color:#fff;border-bottom:6px solid var(--cyan);display:flex;flex-direction:column;gap:10px;flex:none;transition:background .35s ease}
+.bigsq.dark{background:var(--btndark)}
+.bigsq.anim{animation:sqin .45s ease}
+@keyframes sqin{from{transform:scale(.97);opacity:.6}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.bigsq{transition:none}.bigsq.anim{animation:none}}
+.sqline{height:44px;flex:none;border-radius:12px;background:rgba(255,255,255,0.16);display:flex;align-items:center;gap:8px;padding:0 12px;font-size:15px;font-weight:600;color:#fff;min-width:0}
+.sqline>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sqline svg{flex:none}
+.sqsel select{flex:1;min-width:0;border:0;background:transparent;color:#fff;font:600 15px var(--font);appearance:none;-webkit-appearance:none;padding:0;height:44px;cursor:pointer}
+.sqsel select option{color:#14213D}
+.sqact{flex:1;border:0;background:transparent;color:#fff;font:700 30px var(--font);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;padding:0;border-radius:14px;min-height:0}
+.sqact small{font-size:14px;font-weight:500;opacity:.85}
+.sqact:active{background:rgba(255,255,255,0.08)}
+.pills{display:flex;gap:8px;flex:none}
+.pill{flex:1;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px;font-weight:700}
+.pill small{font-size:12px;font-weight:500}
+.pill.on{background:#fff;color:#0C419A}
+.pill.wait{background:rgba(255,255,255,0.14);color:rgba(255,255,255,.8);border:1px dashed rgba(255,255,255,.45)}
+.pill.off{background:rgba(255,255,255,0.08);color:rgba(255,255,255,.55)}
 </style>
 </head>
 <body>
