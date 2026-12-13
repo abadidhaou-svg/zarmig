@@ -211,7 +211,7 @@ const installBanner = () => !isInstalled() && !installHidden ? `<div class="navc
 /* ===================== GPS et adresses ===================== */
 const GEO_API = 'https://data.geopf.fr/geocodage';
 function distM(a, b) { const R = 6371000, t = x => x * Math.PI / 180; const dLat = t(b.lat - a.lat), dLng = t(b.lng - a.lng); const h = Math.sin(dLat / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
-const getPos = () => new Promise((res, rej) => { if (!navigator.geolocation) return rej(new Error('nogeo')); navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), rej, { enableHighAccuracy: true, timeout: 12000, maximumAge: 20000 }); });
+const getPos = (maxAge = 20000) => new Promise((res, rej) => { if (!navigator.geolocation) return rej(new Error('nogeo')); navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), rej, { enableHighAccuracy: true, timeout: 12000, maximumAge: maxAge }); });
 function nearestSite(pos) {
   let best = null;
   S.sites.forEach(s => { if (s.lat == null) return; const d = distM(pos, s); const lim = s.prec === 'housenumber' ? 500 : s.prec === 'street' ? 900 : 1800; if (d <= lim && (!best || d < best.d)) best = { site: s, d, sure: s.prec === 'housenumber' && s.sure }; });
@@ -242,7 +242,7 @@ async function runGps(force) {
   if (!S.settings.gps || gpsState.status === 'loading') return;
   if (!force && Date.now() - gpsState.at < 120000) return;
   gpsState = { status: 'loading', site: null, sure: false, at: Date.now() }; render();
-  try { const pos = await getPos(); const n = nearestSite(pos); gpsState = { status: n ? 'found' : 'none', site: n ? n.site.id : null, sure: n ? n.sure : false, at: Date.now(), atCrist: distM(pos, CRISTOLIEN) < 350 }; }
+  try { const pos = await getPos(force ? 0 : 20000); const n = nearestSite(pos); gpsState = { status: n ? 'found' : 'none', site: n ? n.site.id : null, sure: n ? n.sure : false, at: Date.now(), atCrist: distM(pos, CRISTOLIEN) < 350 }; }
   catch (e) { gpsState = { status: e && e.code === 1 ? 'denied' : 'error', site: null, sure: false, at: Date.now(), atCrist: false }; }
   if (['pointage', 'formation'].includes(route()[0]) && route()[1] !== 'form') render();
 }
@@ -691,6 +691,12 @@ async function render() {
   render._last = location.hash;
   document.querySelectorAll('img[data-photo]').forEach(async img => { const ph = await DB.get(img.dataset.photo, 'photos'); if (ph) img.src = URL.createObjectURL(ph.blob); });
 }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const [r0, r1] = route(); if (r0 !== 'pointage' || r1) return;
+  if (S.days.some(d => d.enCours && d.date === todayISO())) return render();
+  pickSite = null; runGps(true);
+});
 window.addEventListener('hashchange', () => {
   const [r0, r1] = route();
   if (r0 !== 'pointage' || r1 !== 'form') draft = draft && !draft._new ? null : draft;
