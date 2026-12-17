@@ -355,7 +355,7 @@ function viewDroits() {
     ['diner soir manger panier restaurant', 'Repas du soir', eur(b.repas), 'Dû si tu ne peux pas être rentrée entre 18h et 21h.', [P15, U26]],
     ['hotel nuit dormir nuitee facture forfait', 'Découcher', `jusqu'à ${eur(b.plafond.paris)}`, `Si tu ne peux pas rentrer chez toi entre 0h et 5h.\nAvec facture : Paris ${eur(b.plafond.paris)} · 92-93-94 ${eur(b.plafond.petite)} · ailleurs ${eur(b.plafond.autre)}.\nSans facture : forfait ${eur(b.forfait)}.`, [P15, U26]],
     ['tot tard veille lendemain horaires matin', 'Départ tôt, retour tard', '', 'Départ avant 6h ou retour après 22h : tu peux partir la veille ou rentrer le lendemain, repas et nuit remboursés.', [P15]],
-    ['navigo ticket rer metro bus train sncf ratp mobilis abonnement transport', 'Train, métro, bus', '', "1 jour dans la semaine : limite d'un Navigo Jour (ex-Mobilis, ${eur(b.navigoJour)}).\n2 jours ou plus : limite d'un Navigo Semaine (${eur(b.navigoSemaine)}).\nL'appli applique ce plafond toute seule dans l'estimation.\nDéjà un abonnement ? Seules les zones non couvertes.", [P15], CAISSE],
+    ['navigo ticket rer metro bus train sncf ratp mobilis abonnement transport', 'Train, métro, bus', '', `1 jour dans la semaine : limite d'un Navigo Jour (ex-Mobilis, ${eur(b.navigoJour)}).\n2 jours ou plus : limite d'un Navigo Semaine (${eur(b.navigoSemaine)}).\nL'appli applique ce plafond toute seule dans l'estimation.\nDéjà un abonnement ? Seules les zones non couvertes.`, [P15], CAISSE],
     ['parking peage taxi stationnement autoroute justificatif photo ticket', 'Parking, péage, taxi', 'frais réels', "Remboursés sur justificatif : garde tes tickets et photographie-les dans l'appli.", [P15]],
     ['alienorh demande oubli vehicule periode mois tableau', 'Demande Alienorh', '', "Une seule demande par période (un mois civil maximum) : impossible d'ajouter un oubli ensuite.\nUn véhicule différent = une demande séparée.\nMatin + après-midi le même jour = une seule demande, sans ce tableau.", [], CAISSE],
   ];
@@ -449,7 +449,7 @@ function home94Line() {
 }
 
 /* ===================== Aujourd'hui ===================== */
-const chipBtn = (txt, act, extra = '', on = false) => `<button class="btn ghost" data-act="${act}" ${extra} style="flex:1;height:52px;border-radius:16px;font-size:15px;${on ? 'background:var(--tint);' : 'border-color:var(--field);color:var(--ink);'}">${txt}</button>`;
+const chipBtn = (txt, act, extra = '', on = false) => `<button class="btn ghost" data-act="${act}" ${extra} style="flex:1;min-width:0;height:52px;border-radius:16px;font-size:14px;white-space:nowrap;padding:0 6px;${on ? 'background:var(--tint);' : 'border-color:var(--field);color:var(--ink);'}">${txt}</button>`;
 const dureeTxt = hm => { const m = minutes(nowHM()) - minutes(hm); if (m == null || isNaN(m) || m < 1) return 'à l\'instant'; const h = Math.floor(m / 60), r = m % 60; return h ? `${h} h ${pad(r)}` : `${r} min`; };
 function panierState(cur) {
   const c = calcDay({ ...cur, retour: nowHM() }); const dep = minutes(cur.depart);
@@ -459,6 +459,10 @@ function panierState(cur) {
   return `<div class="pills">${pill('Midi', midi)}${pill('Soir', soir)}</div>`;
 }
 let sqAnim = false;
+const OLD_HOST = location.hostname === 'abadidhaou-svg.github.io';
+const NEW_URL = 'https://zarmig-app.github.io/';
+const movedBanner = () => OLD_HOST ? `<div class="note warn" style="display:flex;flex-direction:column;gap:10px;font-size:15px"><span><strong>Zarmig a changé d'adresse.</strong> 1. Sauvegarde tes données ici. 2. Ouvre la nouvelle adresse et installe-la. 3. Restaure le fichier dans Réglages.</span>
+  <div class="grid2"><a class="btn" href="#/sauvegarde">Sauvegarder</a><a class="btn ghost" href="${NEW_URL}" target="_blank" rel="noopener">Nouvelle adresse</a></div></div>` : '';
 function viewPointage() {
   const today = todayISO();
   const forgotten = S.days.filter(d => d.enCours && d.date < today).sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -468,7 +472,7 @@ function viewPointage() {
   const others = entries.filter(d => kindOf(d) !== 'deplacement');
   const anim = sqAnim ? ' anim' : ''; sqAnim = false;
   let html = `${head("Aujourd'hui", { over: 'Zarmig', logo: true })}
-  <p class="sub" style="margin:-8px 0 0;font-size:15px">${dateLongFR(today)}</p>`;
+  <p class="sub" style="margin:-8px 0 0;font-size:15px">${dateLongFR(today)}</p>${movedBanner()}`;
   let notes = `${!S.settings.nom ? `<a class="note warn" href="#/bienvenue" style="display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:44px"><span><strong>Termine ta configuration</strong> (1 minute).</span><span>›</span></a>` : ''}`;
   if (forgotten) {
     notes = `<div class="note warn" style="display:flex;flex-direction:column;gap:10px;font-size:15px"><span><strong>Tu as oublié de terminer ${esc(dateCourt(forgotten.date).toLowerCase())}.</strong> À quelle heure es-tu partie ?</span>
@@ -506,7 +510,7 @@ function viewPointage() {
       ${chips}
       ${gpsLine ? `<div class="note info">${gpsLine}</div>` : ''}`;
   }
-  html += notes + installBanner() + `<button class="link" data-act="manual" style="align-self:center">Ajouter un jour passé</button>`;
+  html += notes + (OLD_HOST ? '' : installBanner()) + `<button class="link" data-act="manual" style="align-self:center">Ajouter un jour passé</button>`;
   return html;
 }
 setInterval(() => {
@@ -526,15 +530,15 @@ function viewFormation(kind, date) {
     fo = { kind, date: iso, half: kind === 'reunion' && wd === 3 ? 'apm' : (depToday ? 'apm' : 'journee'),
       from: gpsState.atCrist ? 'surplace' : depToday ? 'site' : 'domicile', fromSite: depToday?.siteId || S.sites[0]?.id };
   }
-  const km = kmFormation(fo); const radio = (v, label, sub) => `<button class="item" data-act="foFrom" data-v="${v}" style="${fo.from === v ? 'border:2px solid var(--brand);background:var(--tint2);' : ''}"><span style="font-size:15px">${label}</span><span class="muted" style="font-size:13px">${sub}</span></button>`;
+  const km = kmFormation(fo);
   return `
   ${head(KINDS[kind], { back: date ? '#/jour/' + iso : '#/pointage', sub: `${dateLongFR(iso)} · à Cristolien` })}
   <section class="card"><h2>Quand ?</h2>${seg('half', [['matin', 'Matin'], ['apm', 'Après-midi'], ['journee', 'Journée']], fo.half)}</section>
   <section class="card" style="gap:8px"><h2>Tu pars d'où ?</h2>
-    ${radio('domicile', 'Domicile', S.settings.kmDomCrist != null ? kmTxt(S.settings.kmDomCrist) : (S.settings.adresse ? 'calcul…' : 'adresse ?'))}
-    ${radio('site', 'Un site', fo.from === 'site' ? kmTxt(siteById(fo.fromSite)?.kmB2 || 0) : '')}
+    <div class="seg" role="group">${[['domicile', 'Domicile'], ['site', 'Un site'], ['surplace', 'Sur place']].map(([v, l]) => `<button type="button" data-act="foFrom" data-v="${v}" aria-pressed="${fo.from === v}">${l}</button>`).join('')}</div>
     ${fo.from === 'site' ? field('Site de départ', `<select data-fo="fromSite">${siteOptions(fo.fromSite)}</select>`) : ''}
-    ${radio('surplace', 'Déjà sur place à Cristolien', '0 km')}
+    ${fo.from === 'domicile' && S.settings.kmDomCrist == null ? `<p class="sub" style="margin:0">${S.settings.adresse ? 'Calcul de la distance en cours…' : 'Ajoute ton adresse dans Réglages pour calculer la distance.'}</p>` : ''}
+    ${fo.from === 'surplace' ? `<p class="sub" style="margin:0">Déjà à Cristolien : 0 km.</p>` : ''}
   </section>
   <div class="result info"><span>Retenu : ${kmTxt(km)} × 2</span><strong>${kmTxt(km * 2)} · ${eur(km * 2 * tauxKm())}</strong></div>
   <p class="sub" style="margin:0">Pas de panier ce jour-là (ticket resto).</p>
@@ -546,17 +550,18 @@ function viewJour(iso) {
   const entries = dayEntries(iso);
   return `
   ${head(dateLongFR(iso), { back: '#/mois' })}
-  ${entries.length ? `<section class="card" style="gap:8px">${entries.map(d => { const c = calcDay(d); const k = kindOf(d);
-    return `<div class="rowline" style="font-size:15px"><button class="link" data-open="${d.id}" style="min-height:40px;color:var(--ink);font-weight:600">${KINDS[k]} · ${esc(lieu(d))}${d.enCours ? ' (en cours)' : ''} ›</button><span>${c.total ? eur(c.total) : (c.ticket ? 'ticket' : '')}</span></div>`; }).join('')}
-    <div style="display:flex;gap:8px">${entries.map(d => `<button class="btn danger" data-act="delEntry" data-id="${d.id}" style="height:40px;font-size:13px">Supprimer ${KINDS[kindOf(d)].toLowerCase()}</button>`).join('')}</div></section>` : `<p class="sub" style="margin:0">Rien de pointé ce jour-là.</p>`}
-  <h2 style="font-size:16px">Ajouter</h2>
+  ${entries.length ? entries.map(d => { const c = calcDay(d); const k = kindOf(d);
+    const det = k === 'deplacement' ? `${esc(d.depart || '')}${d.retour ? '–' + esc(d.retour) : ''}${d.mode === 'voiture' ? ' · ' + kmTxt(c.km) : ' · transports'}${c.repas ? ' · panier' : ''}` : (c.km ? kmTxt(c.km) + ' · ' : '') + (c.ticket ? 'ticket resto' : '');
+    return `<button class="item" data-open="${d.id}"><div><p class="t">${KINDS[k]} · ${esc(lieu(d))}${d.enCours ? ' (en cours)' : ''}</p><p class="d">${det}</p></div><p class="v">${c.total ? eur(c.total) : ''} ›</p></button>`; }).join('') : `<p class="sub" style="margin:0">Rien de pointé ce jour-là.</p>`}
+  <h2 style="margin-top:4px">Ajouter</h2>
   <div class="grid2">
     <button class="btn" data-act="dayDep" data-date="${iso}">Déplacement</button>
     <button class="btn ghost" data-act="quickKind" data-kind="tt" data-date="${iso}">Télétravail</button>
     <button class="btn ghost" data-act="openFormation" data-kind="formation" data-date="${iso}">Formation</button>
     <button class="btn ghost" data-act="openFormation" data-kind="reunion" data-date="${iso}">Réunion</button>
     <button class="btn ghost" data-act="quickKind" data-kind="conge" data-date="${iso}" style="grid-column:1/3">Congé</button>
-  </div>`;
+  </div>
+  ${entries.map((d, i) => `<button class="link danger" data-act="delEntry" data-id="${d.id}" style="align-self:center;${i === 0 ? 'margin-top:auto;' : 'margin-top:-8px;'}">Supprimer ${{ formation: 'la ', reunion: 'la ' }[kindOf(d)] || 'le '}${KINDS[kindOf(d)].toLowerCase()}</button>`).join('')}`;
 }
 
 /* ===================== Mon mois ===================== */
@@ -608,11 +613,13 @@ function viewMois() {
 }
 
 /* ===================== Réglages ===================== */
+const communeOf = a => { const m = String(a || '').match(/\b\d{5}\s+([^,]+)/); return m ? m[1].trim() : ''; };
 function viewReglages() {
   const st = S.settings;
   const row = (href, txt) => `<a href="${href}" style="display:flex;justify-content:space-between;align-items:center;padding:14px;font-size:15px;color:var(--ink);border-top:1px solid var(--line);min-height:48px;box-sizing:border-box"><span>${txt}</span><span class="muted">›</span></a>`;
   return `
-  ${head('Réglages')}
+  ${head('Réglages', { over: 'Zarmig', logo: true })}
+  <p class="sub" style="margin:-8px 0 0;font-size:15px">${esc([st.prenom, st.nom].filter(Boolean).join(' ') || 'Ton profil')}${communeOf(st.adresse) ? ' · ' + esc(communeOf(st.adresse)) : ''}</p>
   <section class="card">
     <h2>Moi</h2>
     <div class="grid2">${field('Nom', `<input data-s="nom" value="${esc(st.nom)}" autocomplete="family-name">`)}${field('Prénom', `<input data-s="prenom" value="${esc(st.prenom)}" autocomplete="given-name">`)}</div>
@@ -684,13 +691,30 @@ async function render() {
   const fn = views[r] || viewPointage;
   document.body.classList.toggle('onb', r === 'bienvenue');
   const scroll = window.scrollY;
-  $('#view').innerHTML = fn();
+  const v = $('#view'); v.innerHTML = fn();
+  if (render._last !== location.hash) { v.classList.remove('fade'); void v.offsetWidth; v.classList.add('fade'); setTimeout(() => delete v.dataset.dir, 260); }
   const tab = { pointage: 'pointage', formation: 'pointage', gpshelp: 'pointage', mois: 'mois', jour: 'mois' }[r] || (views[r] ? 'reglages' : 'pointage');
   document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   if (render._last === location.hash) window.scrollTo(0, scroll); else window.scrollTo(0, 0);
   render._last = location.hash;
   document.querySelectorAll('img[data-photo]').forEach(async img => { const ph = await DB.get(img.dataset.photo, 'photos'); if (ph) img.src = URL.createObjectURL(ph.blob); });
 }
+/* Balayage entre les 3 onglets */
+const TABS = ['#/pointage', '#/mois', '#/reglages'];
+let sw = null;
+document.addEventListener('touchstart', e => {
+  const t = e.touches[0]; const [r, p] = route();
+  if (e.touches.length !== 1 || p || !['pointage', 'mois', 'reglages'].includes(r) || document.body.classList.contains('onb')) { sw = null; return; }
+  if (t.clientX < 24 || t.clientX > innerWidth - 24 || e.target.closest('input,select,textarea,.seg')) { sw = null; return; }
+  sw = { x: t.clientX, y: t.clientY, at: Date.now(), r };
+}, { passive: true });
+document.addEventListener('touchend', e => {
+  if (!sw) return; const t = e.changedTouches[0]; const dx = t.clientX - sw.x, dy = t.clientY - sw.y; const s0 = sw; sw = null;
+  if (Date.now() - s0.at > 700 || Math.abs(dx) < 60 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+  const i = ['pointage', 'mois', 'reglages'].indexOf(s0.r) + (dx < 0 ? 1 : -1);
+  if (i < 0 || i > 2) return;
+  $('#view').dataset.dir = dx < 0 ? 'next' : 'prev'; location.hash = TABS[i];
+}, { passive: true });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   const [r0, r1] = route(); if (r0 !== 'pointage' || r1) return;
